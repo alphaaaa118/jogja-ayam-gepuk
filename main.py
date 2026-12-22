@@ -176,6 +176,52 @@ def directions_dropdown_html(branch_key: str) -> str:
 
 SHARED_NAV_CSS = """
 :root {
+    --bg: #0c0909;
+    --card: #171212;
+    --card-border: #382220;
+    --text: #fff5f2;
+    --muted: #e2c4bc;
+    --subtle: #b6948c;
+    --input-bg: #221919;
+    --input-border: #4a2d2a;
+    --accent: #e11d2a;
+    --accent-hover: #c81421;
+    --accent-orange: #ff6b1a;
+    --soft-bg: #2b1714;
+    --soft-text: #ff9452;
+    --soft-border: #5c2b22;
+    --divider: #2c1b19;
+    --details-bg: #201615;
+    --success-bg: #2c1812;
+    --success-text: #ffa666;
+    --topbar-bg: #070505;
+    --topbar-btn: #1d1312;
+    --topbar-border: #4b2420;
+}
+:root[data-theme="dark"] {
+    --bg: #111113;
+    --card: #1c1c1f;
+    --card-border: #2e2e34;
+    --text: #f2f2f7;
+    --muted: #d1d1d6;
+    --subtle: #aeaeb2;
+    --input-bg: #28282d;
+    --input-border: #3d3d45;
+    --accent: #e11d2a;
+    --accent-hover: #c81421;
+    --accent-orange: #ff6b1a;
+    --soft-bg: #1f2937;
+    --soft-text: #93c5fd;
+    --soft-border: #374151;
+    --divider: #2b2b30;
+    --details-bg: #242429;
+    --success-bg: #143528;
+    --success-text: #8ce9b5;
+    --topbar-bg: #09090b;
+    --topbar-btn: #1f1f23;
+    --topbar-border: #323238;
+}
+:root[data-theme="light"] {
     --bg: #f9f9fb;
     --card: #ffffff;
     --card-border: #e5e5ea;
@@ -184,74 +230,60 @@ SHARED_NAV_CSS = """
     --subtle: #6e6e73;
     --input-bg: #ffffff;
     --input-border: #cccccc;
-    --soft-bg: #eef6ff;
-    --soft-text: #0056b3;
-    --soft-border: #cce0ff;
+    --accent: #d91c24;
+    --accent-hover: #b8141b;
+    --accent-orange: #f97316;
+    --soft-bg: #fff3eb;
+    --soft-text: #c2410c;
+    --soft-border: #fed7aa;
     --divider: #f2f2f7;
     --details-bg: #f8f9fa;
-    --success-bg: #d1e7dd;
-    --success-text: #0f5132;
+    --success-bg: #dcfce7;
+    --success-text: #166534;
     --topbar-bg: #1c1c1e;
     --topbar-btn: #2c2c2e;
     --topbar-border: #3a3a3c;
 }
-:root[data-theme="dark"] {
-    --bg: #121214;
-    --card: #1c1c1e;
-    --card-border: #2c2c2e;
-    --text: #f2f2f7;
-    --muted: #d1d1d6;
-    --subtle: #aeaeb2;
-    --input-bg: #2c2c2e;
-    --input-border: #3a3a3c;
-    --soft-bg: #1a2d47;
-    --soft-text: #7cc0ff;
-    --soft-border: #2b4c77;
-    --divider: #2c2c2e;
-    --details-bg: #262629;
-    --success-bg: #143528;
-    --success-text: #8ce9b5;
-    --topbar-bg: #0b0b0c;
-    --topbar-btn: #1c1c1e;
-    --topbar-border: #2c2c2e;
-}
-@media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-        --bg: #121214;
-        --card: #1c1c1e;
-        --card-border: #2c2c2e;
-        --text: #f2f2f7;
-        --muted: #d1d1d6;
-        --subtle: #aeaeb2;
-        --input-bg: #2c2c2e;
-        --input-border: #3a3a3c;
-        --soft-bg: #1a2d47;
-        --soft-text: #7cc0ff;
-        --soft-border: #2b4c77;
-        --divider: #2c2c2e;
-        --details-bg: #262629;
-        --success-bg: #143528;
-        --success-text: #8ce9b5;
-        --topbar-bg: #0b0b0c;
-        --topbar-btn: #1c1c1e;
-        --topbar-border: #2c2c2e;
+@media (prefers-color-scheme: light) {
+    :root:not([data-theme]) {
+        --bg: #f9f9fb;
+        --card: #ffffff;
+        --card-border: #e5e5ea;
+        --text: #1c1c1e;
+        --muted: #555555;
+        --subtle: #6e6e73;
+        --input-bg: #ffffff;
+        --input-border: #cccccc;
+        --accent: #d91c24;
+        --accent-hover: #b8141b;
+        --accent-orange: #f97316;
+        --soft-bg: #fff3eb;
+        --soft-text: #c2410c;
+        --soft-border: #fed7aa;
+        --divider: #f2f2f7;
+        --details-bg: #f8f9fa;
+        --success-bg: #dcfce7;
+        --success-text: #166534;
+        --topbar-bg: #1c1c1e;
+        --topbar-btn: #2c2c2e;
+        --topbar-border: #3a3a3c;
     }
 }
 body { background: var(--bg); color: var(--text); }
-.topbar { display: flex; justify-content: space-between; align-items: center; background: var(--topbar-bg); color: white; padding: 14px 16px; border-radius: 12px; margin-bottom: 16px; position: relative; gap: 10px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; background: linear-gradient(135deg, var(--topbar-bg) 0%, #2a0d0b 100%); color: white; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--topbar-border); margin-bottom: 16px; position: relative; gap: 10px; }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.back-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--topbar-btn); color: white; text-decoration: none; font-size: 13px; font-weight: 600; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--topbar-border); white-space: nowrap; }
+.back-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--topbar-btn); color: #ff9452; text-decoration: none; font-size: 13px; font-weight: 700; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--topbar-border); white-space: nowrap; }
 .topbar-title h1 { margin: 0; font-size: 19px; color: white; }
-.topbar-title p { margin: 2px 0 0; font-size: 12px; color: #aeaeb2; }
-.menu-btn { background: transparent; border: 1px solid var(--topbar-border); color: white; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
-.menu-drawer { display: none; position: absolute; right: 12px; top: 58px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.22); min-width: 190px; z-index: 50; overflow: hidden; }
+.topbar-title p { margin: 2px 0 0; font-size: 12px; color: #ffb38a; }
+.menu-btn { background: var(--topbar-btn); border: 1px solid var(--topbar-border); color: #ff9452; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
+.menu-drawer { display: none; position: absolute; right: 12px; top: 58px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); min-width: 195px; z-index: 50; overflow: hidden; }
 .menu-drawer.open { display: block; }
 .menu-drawer a { display: block; padding: 12px 14px; color: var(--text); text-decoration: none; font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--divider); }
 .theme-row { padding: 10px 14px; border-top: 1px solid var(--divider); }
 .theme-row label { display: block; font-size: 11px; font-weight: 700; color: var(--subtle); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
 .theme-row select { width: 100%; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); font-size: 13px; }
 .dir-wrap { position: relative; }
-.dir-toggle { width: 100%; padding: 9px 10px; margin: 0; border-radius: 8px; border: 1px solid var(--soft-border); background: var(--soft-bg); color: var(--soft-text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.dir-toggle { width: 100%; padding: 9px 10px; margin: 0; border-radius: 8px; border: 1px solid var(--soft-border); background: var(--soft-bg); color: var(--soft-text); font-size: 13px; font-weight: 700; cursor: pointer; }
 .dir-menu { display: none; margin-top: 6px; border: 1px solid var(--card-border); border-radius: 8px; overflow: hidden; background: var(--card); }
 .dir-menu.open { display: block; }
 .dir-menu a { display: block; padding: 9px 12px; text-decoration: none; font-size: 13px; font-weight: 600; color: var(--text); border-bottom: 1px solid var(--divider); }
@@ -262,11 +294,9 @@ THEME_HEAD_JS = """
 <script>
 (function() {
     try {
-        const saved = localStorage.getItem('theme_pref') || 'system';
+        const saved = localStorage.getItem('theme_pref');
         if (saved === 'light' || saved === 'dark') {
             document.documentElement.setAttribute('data-theme', saved);
-        } else {
-            document.documentElement.removeAttribute('data-theme');
         }
     } catch (e) {}
 })();
@@ -276,7 +306,10 @@ THEME_HEAD_JS = """
 SHARED_NAV_JS = """
 <script>
 function setTheme(pref) {
-    try { localStorage.setItem('theme_pref', pref); } catch (e) {}
+    try {
+        if (pref === 'brand') localStorage.removeItem('theme_pref');
+        else localStorage.setItem('theme_pref', pref);
+    } catch (e) {}
     if (pref === 'light' || pref === 'dark') {
         document.documentElement.setAttribute('data-theme', pref);
     } else {
@@ -286,7 +319,7 @@ function setTheme(pref) {
 (function() {
     const sel = document.getElementById('theme-select');
     if (sel) {
-        try { sel.value = localStorage.getItem('theme_pref') || 'system'; } catch (e) {}
+        try { sel.value = localStorage.getItem('theme_pref') || 'brand'; } catch (e) {}
         sel.addEventListener('change', () => setTheme(sel.value));
     }
 })();
@@ -332,6 +365,7 @@ def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "
             <div class="theme-row">
                 <label for="theme-select">Appearance</label>
                 <select id="theme-select">
+                    <option value="brand">Brand (Black / Red / Orange)</option>
                     <option value="system">Follow Device</option>
                     <option value="light">Light Mode</option>
                     <option value="dark">Dark Mode</option>
@@ -471,8 +505,8 @@ def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
         <style>
             {SHARED_NAV_CSS}
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
-            .box {{ background: var(--card); border: 1px solid #ff9999; padding: 24px; border-radius: 12px; }}
-            a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+            .box {{ background: var(--card); border: 1px solid var(--accent); padding: 24px; border-radius: 12px; }}
+            a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: var(--accent); color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
         </style>
     </head>
     <body>
@@ -502,18 +536,18 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; }}
             {SHARED_NAV_CSS}
-            .card {{ background: var(--card); border: 1px solid var(--card-border); padding: 20px; border-radius: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }}
+            .card {{ background: var(--card); border: 1px solid var(--card-border); padding: 20px; border-radius: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.2); }}
             .badge {{ display: inline-block; background: var(--success-bg); color: var(--success-text); padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 13px; margin-bottom: 10px; }}
             .notice {{ background: var(--soft-bg); color: var(--soft-text); padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 14px; text-align: center; }}
-            .countdown {{ background: var(--soft-bg); color: var(--soft-text); padding: 12px; border-radius: 10px; font-size: 16px; font-weight: bold; margin: 14px 0; text-align: center; }}
+            .countdown {{ background: var(--soft-bg); color: var(--soft-text); border: 1px solid var(--soft-border); padding: 12px; border-radius: 10px; font-size: 16px; font-weight: bold; margin: 14px 0; text-align: center; }}
             .details {{ background: var(--details-bg); padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 12px; }}
             label {{ font-size: 13px; font-weight: 600; color: var(--muted); display: block; margin-top: 10px; }}
             input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; }}
-            .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
-            .input-error {{ border-color: #d93025; }}
-            .save-btn {{ background: #007AFF !important; color: white !important; border: none !important; font-weight: bold; margin-top: 10px; cursor: pointer; }}
-            .cancel-btn {{ background: #ff3b30 !important; color: white !important; border: none !important; font-weight: bold; margin-top: 8px; cursor: pointer; }}
+            .field-error {{ color: #ff6b4a; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
+            .input-error {{ border-color: var(--accent); }}
+            .save-btn {{ background: var(--accent) !important; color: white !important; border: none !important; font-weight: bold; margin-top: 10px; cursor: pointer; }}
+            .cancel-btn {{ background: #7f1d1d !important; color: #fecaca !important; border: 1px solid #b91c1c !important; font-weight: bold; margin-top: 8px; cursor: pointer; }}
         </style>
     </head>
     <body>
@@ -596,7 +630,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
     """)
 
 def login_page(error: bool = False) -> HTMLResponse:
-    error_msg = "<p style='color:#ff453a;'>❌ Incorrect PIN</p>" if error else ""
+    error_msg = "<p style='color:#ff6b4a;'>❌ Incorrect PIN</p>" if error else ""
     return HTMLResponse(f"""
     <!DOCTYPE html>
     <html>
@@ -609,7 +643,7 @@ def login_page(error: bool = False) -> HTMLResponse:
             body {{ font-family: -apple-system, sans-serif; max-width: 400px; margin: 40px auto; padding: 20px; text-align: center; }}
             .box {{ background: var(--card); padding: 24px; border-radius: 12px; border: 1px solid var(--card-border); }}
             input, button {{ width: 100%; padding: 12px; margin: 8px 0; box-sizing: border-box; font-size: 18px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); text-align: center; }}
-            button {{ background: #007AFF; color: white; border: none; font-weight: bold; cursor: pointer; }}
+            button {{ background: var(--accent); color: white; border: none; font-weight: bold; cursor: pointer; }}
             a {{ color: var(--soft-text); text-decoration: none; font-size: 14px; }}
         </style>
     </head>
@@ -672,13 +706,13 @@ def home(request: Request, new: int = 0):
             .sort-bar select {{ padding: 8px 10px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); font-size: 14px; color: var(--text); }}
             #sort-status {{ font-size: 12px; color: var(--subtle); margin: -4px 0 10px; min-height: 16px; }}
             .branch-card {{ background: var(--card); padding: 16px; border-radius: 12px; border: 1px solid var(--card-border); margin-bottom: 12px; }}
-            .state-pill {{ display: inline-block; font-size: 11px; font-weight: 700; color: var(--soft-text); background: var(--soft-bg); padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; }}
+            .state-pill {{ display: inline-block; font-size: 11px; font-weight: 700; color: var(--soft-text); background: var(--soft-bg); border: 1px solid var(--soft-border); padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; }}
             .branch-card h3 {{ margin: 0; font-size: 17px; color: var(--text); }}
             .addr {{ margin: 5px 0 0; font-size: 13px; color: var(--muted); }}
             .hours {{ margin: 4px 0 0; font-size: 12px; color: var(--subtle); }}
-            .dist-label {{ margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--success-text); }}
+            .dist-label {{ margin: 6px 0 0; font-size: 12px; font-weight: 700; color: var(--accent-orange); }}
             .card-actions {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; align-items: start; }}
-            .reserve-btn {{ display: block; text-align: center; background: #007AFF; color: white; text-decoration: none; padding: 9px 10px; border-radius: 8px; font-weight: bold; font-size: 13px; }}
+            .reserve-btn {{ display: block; text-align: center; background: linear-gradient(135deg, var(--accent) 0%, var(--accent-orange) 100%); color: white; text-decoration: none; padding: 9px 10px; border-radius: 8px; font-weight: bold; font-size: 13px; }}
         </style>
     </head>
     <body>
@@ -777,7 +811,7 @@ def contact_page():
             .hours {{ margin: 4px 0 10px; font-size: 12px; color: var(--subtle); }}
             .contact-actions {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }}
             .c-btn {{ display: block; text-align: center; padding: 10px 8px; border-radius: 8px; text-decoration: none; font-size: 13px; font-weight: 700; background: var(--soft-bg); color: var(--soft-text); border: 1px solid var(--soft-border); }}
-            .c-btn.wa {{ background: #25d366; color: #ffffff; border: none; }}
+            .c-btn.wa {{ background: var(--accent); color: #ffffff; border: none; }}
         </style>
     </head>
     <body>
@@ -821,9 +855,9 @@ def book_branch(branch_key: str):
             label {{ font-size: 13px; font-weight: 600; color: var(--muted); display: block; margin-top: 10px; }}
             input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; }}
-            .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
-            .input-error {{ border-color: #d93025; }}
-            button[type="submit"] {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
+            .field-error {{ color: #ff6b4a; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
+            .input-error {{ border-color: var(--accent); }}
+            button[type="submit"] {{ background: linear-gradient(135deg, var(--accent) 0%, var(--accent-orange) 100%); color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
         </style>
     </head>
     <body>
@@ -867,16 +901,32 @@ def book_branch(branch_key: str):
             function getNowParts() {{
                 const now = new Date();
                 const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+                const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+                const tomorrow = `${{tomorrowDate.getFullYear()}}-${{pad(tomorrowDate.getMonth() + 1)}}-${{pad(tomorrowDate.getDate())}}`;
+                const currentHM = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
+                const afterLastBooking = currentHM > '20:30';
                 const earliest = new Date(now.getTime() + 60 * 60 * 1000);
                 const minTime = `${{pad(earliest.getHours())}}:${{pad(earliest.getMinutes())}}`;
-                return {{ today, minTime, earliestDate: `${{earliest.getFullYear()}}-${{pad(earliest.getMonth() + 1)}}-${{pad(earliest.getDate())}}` }};
+                return {{
+                    today,
+                    tomorrow,
+                    afterLastBooking,
+                    minTime,
+                    earliestDate: `${{earliest.getFullYear()}}-${{pad(earliest.getMonth() + 1)}}-${{pad(earliest.getDate())}}`
+                }};
             }}
             const initParts = getNowParts();
             dateInput.min = initParts.today;
-            if (!dateInput.value) dateInput.value = initParts.today;
+            if (!dateInput.value) {{
+                dateInput.value = initParts.afterLastBooking ? initParts.tomorrow : initParts.today;
+            }}
             if (!timeInput.value) {{
-                const candidate = initParts.earliestDate > initParts.today ? '20:30' : initParts.minTime;
-                timeInput.value = candidate < '11:30' ? '11:30' : (candidate > '20:30' ? '20:30' : candidate);
+                if (initParts.afterLastBooking) {{
+                    timeInput.value = '11:30';
+                }} else {{
+                    const candidate = initParts.earliestDate > initParts.today ? '20:30' : initParts.minTime;
+                    timeInput.value = candidate < '11:30' ? '11:30' : (candidate > '20:30' ? '20:30' : candidate);
+                }}
             }}
             sizeInput.addEventListener('keydown', (e) => {{ if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }});
             sizeInput.addEventListener('input', () => {{
@@ -1004,11 +1054,11 @@ def reserve_table(
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; }}
             {SHARED_NAV_CSS}
-            .confirm-card {{ background: var(--card); border: 1px solid var(--card-border); padding: 24px; border-radius: 14px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }}
+            .confirm-card {{ background: var(--card); border: 1px solid var(--card-border); padding: 24px; border-radius: 14px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.2); }}
             .badge {{ display: inline-block; background: var(--success-bg); color: var(--success-text); padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }}
-            .countdown {{ background: var(--soft-bg); color: var(--soft-text); padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
+            .countdown {{ background: var(--soft-bg); color: var(--soft-text); border: 1px solid var(--soft-border); padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
             .details {{ text-align: left; background: var(--details-bg); padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 12px; }}
-            a.btn {{ display: block; margin-top: 14px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+            a.btn {{ display: block; margin-top: 14px; padding: 12px; background: linear-gradient(135deg, var(--accent) 0%, var(--accent-orange) 100%); color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
         </style>
     </head>
     <body>
@@ -1171,10 +1221,10 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
             .nav-links a {{ color: var(--soft-text); text-decoration: none; font-weight: 600; }}
             .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }}
             .chip {{ padding: 6px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--card-border); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; }}
-            .chip.active {{ background: #007AFF; color: white; border-color: #007AFF; }}
+            .chip.active {{ background: var(--accent); color: white; border-color: var(--accent); }}
             .card {{ background: var(--card); border: 1px solid var(--card-border); padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
             .tag {{ background: var(--soft-bg); color: var(--soft-text); padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
-            .del-btn {{ background: #ff3b30; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
+            .del-btn {{ background: #7f1d1d; color: #fecaca; border: 1px solid #b91c1c; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
         </style>
     </head>
     <body>
