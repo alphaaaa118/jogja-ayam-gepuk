@@ -456,4 +456,127 @@ def reserve_table(
             .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }}
             .countdown {{ background: #eef6ff; color: #0056b3; padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
             .details {{ text-align: left; background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; }}
-            a.btn {{ display: block; margin-top: 20px; padding: 12px
+            a.btn {{ display: block; margin-top: 20px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+        </style>
+    </head>
+    <body>
+        <div class="confirm-card">
+            <div class="badge">✅ Confirmed</div>
+            <h2>Thank you for your reservation, {customer_name}!</h2>
+            <p style="color:#555;">Your table at <b>{RESTAURANT_NAME}</b> is locked in.</p>
+            
+            <div class="countdown">
+                ⏳ {countdown_text}
+            </div>
+            
+            <div class="details">
+                <b>Assigned Table:</b> Table #{table_num}<br>
+                <b>Date:</b> {booking_date}<br>
+                <b>Time:</b> {format_12h(booking_time)}<br>
+                <b>Party Size:</b> {party_size} guests<br>
+                <b>Contact:</b> {clean_phone}
+            </div>
+            
+            <a href="/" class="btn">← Make Another Booking</a>
+        </div>
+    </body>
+    </html>
+    """
+
+# 4. Private Owner / Staff Page (/admin)
+@app.get("/admin", response_class=HTMLResponse)
+def admin_panel(request: Request):
+    if not is_authenticated(request):
+        return login_page(error=False)
+
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        conn.row_factory = sqlite3.Row
+        bookings = conn.execute("SELECT * FROM bookings ORDER BY booking_date, booking_time").fetchall()
+    finally:
+        conn.close()
+
+    total_guests = sum(b['party_size'] for b in bookings)
+    cards = "".join([
+        f"""
+        <div class="card">
+            <b>{b['customer_name']}</b> ({b['party_size']} pax)
+            <span class="tag">Table #{b['table_number']}</span><br>
+            📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
+            📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
+            <form method="post" action="/admin/delete" style="margin-top:8px;">
+                <input type="hidden" name="booking_id" value="{b['id']}">
+                <button type="submit" class="del-btn">Cancel / Clear Table</button>
+            </form>
+        </div>
+        """ for b in bookings
+    ]) or "<p>No active bookings right now.</p>"
+
+    return HTMLResponse(f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Owner Dashboard — {RESTAURANT_NAME}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 10px; }}
+            .nav-links {{ display: flex; gap: 12px; font-size: 14px; }}
+            .card {{ background: white; border: 1px solid #ddd; padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
+            .tag {{ background: #eef6ff; color: #0056b3; padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
+            .del-btn {{ background: #ff3b30; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
+        </style>
+    </head>
+    <body>
+        <div class="top">
+            <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
+            <div class="nav-links">
+                <a href="/">Public Page</a>
+                <a href="/admin/logout">Lock</a>
+            </div>
+        </div>
+        {cards}
+    </body>
+    </html>
+    """)
+
+@app.post("/admin", response_class=HTMLResponse)
+def admin_login(request: Request, pin: str = Form(...)):
+    if not hmac.compare_digest(pin, ADMIN_PIN):
+        return login_page(error=True)
+
+    response = RedirectResponse(url="/admin", status_code=303)
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=make_session_token(ADMIN_PIN),
+        httponly=True,
+        samesite="lax",
+        path="/admin",
+        max_age=60 * 60 * 12,
+    )
+    return response
+
+@app.get("/admin/logout")
+def admin_logout():
+    response = RedirectResponse(url="/admin", status_code=303)
+    response.delete_cookie(key=COOKIE_NAME, path="/admin")
+    return response
+
+@app.get("/admin/delete")
+def delete_booking_get():
+    return RedirectResponse(url="/admin", status_code=303)
+
+# 5. Cancel / Clear Booking from Admin Panel
+@app.post("/admin/delete")
+def delete_booking(request: Request, booking_id: int = Form(...)):
+    if not is_authenticated(request):
+        return RedirectResponse(url="/admin", status_code=303)
+
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        conn.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return RedirectResponse(url="/admin", status_code=303)
