@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 import sqlite3
 
 app = FastAPI(title="Restaurant Booking System")
@@ -12,7 +13,8 @@ DB_NAME = "restaurant.db"
 RESTAURANT_NAME = "Jogja Ayam Gepuk"
 ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars or here
 COOKIE_SECRET = os.getenv("COOKIE_SECRET", "change-this-secret-key")
-COOKIE_NAME = "admin_session"
+ADMIN_COOKIE_NAME = "admin_session"
+CUSTOMER_COOKIE_NAME = "customer_booking"
 OPEN_TIME = time(11, 30)
 LAST_BOOKING_TIME = time(20, 30)
 
@@ -37,9 +39,14 @@ def init_db():
             party_size INTEGER NOT NULL,
             booking_date TEXT NOT NULL,
             booking_time TEXT NOT NULL,
-            table_number INTEGER NOT NULL
+            table_number INTEGER NOT NULL,
+            booking_token TEXT
         )
     ''')
+
+    cols = [row[1] for row in cursor.execute("PRAGMA table_info(bookings)").fetchall()]
+    if "booking_token" not in cols:
+        cursor.execute("ALTER TABLE bookings ADD COLUMN booking_token TEXT")
     
     cursor.execute("SELECT COUNT(*) FROM tables")
     if cursor.fetchone()[0] == 0:
@@ -57,10 +64,24 @@ init_db()
 def make_session_token(pin: str) -> str:
     return hmac.new(COOKIE_SECRET.encode(), pin.encode(), hashlib.sha256).hexdigest()
 
-def is_authenticated(request: Request) -> bool:
-    token = request.cookies.get(COOKIE_NAME, "")
+def is_admin_authenticated(request: Request) -> bool:
+    token = request.cookies.get(ADMIN_COOKIE_NAME, "")
     expected = make_session_token(ADMIN_PIN)
     return bool(token) and hmac.compare_digest(token, expected)
+
+def get_customer_booking(request: Request):
+    token = request.cookies.get(CUSTOMER_COOKIE_NAME, "").strip()
+    if not token:
+        return None
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        conn.row_factory = sqlite3.Row
+        return conn.execute(
+            "SELECT * FROM bookings WHERE booking_token = ?",
+            (token,)
+        ).fetchone()
+    finally:
+        conn.close()
 
 # Helper: Calculate how long from now until the reservation
 def time_until_booking(date_str: str, time_str: str) -> str:
@@ -113,6 +134,93 @@ def is_within_hours(time_str: str) -> bool:
     except ValueError:
         return False
 
+def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
+    return HTMLResponse(f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{title}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
+            .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
+            a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+        </style>
+    </head>
+    <body>
+        <div class="box">
+            <h2>{title}</h2>
+            <p>{message}</p>
+            <a href="{back_url}">Go Back</a>
+        </div>
+    </body>
+    </html>
+    """)
+
+def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
+    countdown_text = time_until_booking(booking["booking_date"], booking["booking_time"])
+    notice_html = f'<div class="notice">{notice}</div>' if notice else ""
+    return HTMLResponse(f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Your Reservation — {RESTAURANT_NAME}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 20px; }}
+            .header h1 {{ margin: 0; font-size: 24px; }}
+            .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            .card {{ background: white; border: 1px solid #d1e7dd; padding: 20px; border-radius: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }}
+            .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 13px; margin-bottom: 10px; }}
+            .notice {{ background: #eef6ff; color: #0056b3; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 14px; text-align: center; }}
+            .countdown {{ background: #eef6ff; color: #0056b3; padding: 12px; border-radius: 10px; font-size: 16px; font-weight: bold; margin: 14px 0; text-align: center; }}
+            .details {{ background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 16px; }}
+            label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
+            input, button {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
+            input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
+            .save-btn {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 10px; cursor: pointer; }}
+            .cancel-btn {{ background: #ff3b30; color: white; border: none; font-weight: bold; margin-top: 8px; cursor: pointer; }}
+            .links {{ text-align: center; margin-top: 18px; font-size: 13px; display: flex; justify-content: center; gap: 18px; }}
+            .links a {{ color: #6e6e73; text-decoration: none; }}
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <h1>{RESTAURANT_NAME}</h1>
+            <p>Your Active Reservation</p>
+        </div>
+        <div class="card">
+            <div class="badge">✅ Reserved</div>
+            <h3 style="margin:4px 0 8px;">{booking['customer_name']}</h3>
+            {notice_html}
+            <div class="countdown">⏳ {countdown_text}</div>
+            <div class="details">
+                <b>Assigned Table:</b> Table #{booking['table_number']}<br>
+                <b>Date:</b> {booking['booking_date']}<br>
+                <b>Time:</b> {format_12h(booking['booking_time'])}<br>
+                <b>Party Size:</b> {booking['party_size']} guests<br>
+                <b>Contact:</b> {booking['phone']}
+            </div>
+            <form method="post" action="/booking/edit">
+                <label>Change Date</label>
+                <input name="booking_date" type="date" value="{booking['booking_date']}" required>
+                <label>Change Time</label>
+                <input name="booking_time" type="time" min="11:30" max="20:30" value="{booking['booking_time']}" title="Reservations are available from 11:30 AM to 8:30 PM" required>
+                <button type="submit" class="save-btn">Save Date / Time Changes</button>
+            </form>
+            <form method="post" action="/booking/cancel">
+                <button type="submit" class="cancel-btn">Cancel Reservation</button>
+            </form>
+        </div>
+        <div class="links">
+            <a href="/?new=1">Book Another Table</a>
+            <a href="/admin">🔒 Staff Login</a>
+        </div>
+    </body>
+    </html>
+    """)
+
 def login_page(error: bool = False) -> HTMLResponse:
     error_msg = "<p style='color:red;'>❌ Incorrect PIN</p>" if error else ""
     return HTMLResponse(f"""
@@ -143,10 +251,15 @@ def login_page(error: bool = False) -> HTMLResponse:
     </html>
     """)
 
-# 2. Public Customer Page (NO bookings list shown here)
+# 2. Public Customer Page (shows active booking if cookie exists, unless ?new=1)
 @app.get("/", response_class=HTMLResponse)
-def home():
-    return f"""
+def home(request: Request, new: int = 0):
+    if not new:
+        existing = get_customer_booking(request)
+        if existing:
+            return manage_booking_page(existing)
+
+    return HTMLResponse(f"""
     <!DOCTYPE html>
     <html>
     <head>
@@ -307,7 +420,7 @@ def home():
         </script>
     </body>
     </html>
-    """
+    """)
 
 @app.get("/reserve")
 def reserve_get():
@@ -323,80 +436,18 @@ def reserve_table(
     booking_time: str = Form(...)
 ):
     if not is_within_hours(booking_time):
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Outside Reservation Hours</title>
-            <style>
-                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
-                .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
-                a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
-            </style>
-        </head>
-        <body>
-            <div class="box">
-                <h2>❌ Outside Reservation Hours</h2>
-                <p>Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.</p>
-                <a href="/">Go Back</a>
-            </div>
-        </body>
-        </html>
-        """
-
+        return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
     if party_size < 1 or party_size > 6:
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Invalid Party Size</title>
-            <style>
-                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
-                .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
-                a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
-            </style>
-        </head>
-        <body>
-            <div class="box">
-                <h2>❌ Invalid Party Size</h2>
-                <p>Reservations are only available for <b>1 to 6 guests</b>.</p>
-                <a href="/">Go Back</a>
-            </div>
-        </body>
-        </html>
-        """
-
+        return error_card("❌ Invalid Party Size", "Reservations are only available for <b>1 to 6 guests</b>.")
     if not is_valid_phone(phone):
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Invalid Phone Number</title>
-            <style>
-                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
-                .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
-                a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
-            </style>
-        </head>
-        <body>
-            <div class="box">
-                <h2>❌ Invalid Phone Number</h2>
-                <p>Please enter a valid mobile number (e.g. <b>012-3456789</b> or <b>011-23456789</b>).</p>
-                <a href="/">Go Back</a>
-            </div>
-        </body>
-        </html>
-        """
+        return error_card("❌ Invalid Phone Number", "Please enter a valid mobile number (e.g. <b>012-3456789</b> or <b>011-23456789</b>).")
 
     clean_phone = normalize_phone(phone)
+    booking_token = secrets.token_urlsafe(24)
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
         cursor = conn.cursor()
-        
         cursor.execute('''
             SELECT table_number FROM tables 
             WHERE capacity >= ? 
@@ -406,45 +457,24 @@ def reserve_table(
             )
             ORDER BY capacity ASC LIMIT 1
         ''', (party_size, booking_date, booking_time))
-        
         available_table = cursor.fetchone()
-        
         if not available_table:
-            return f"""
-            <!DOCTYPE html>
-            <html>
-            <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>No Tables Available</title>
-                <style>
-                    body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
-                    .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
-                    a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
-                </style>
-            </head>
-            <body>
-                <div class="box">
-                    <h2>❌ Sorry, {customer_name}</h2>
-                    <p>No tables are available for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>.</p>
-                    <a href="/">Try Another Time</a>
-                </div>
-            </body>
-            </html>
-            """
+            return error_card(
+                f"❌ Sorry, {customer_name}",
+                f"No tables are available for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
+            )
         
         table_num = available_table[0]
         cursor.execute('''
-            INSERT INTO bookings (customer_name, phone, party_size, booking_date, booking_time, table_number)
-            VALUES (?, ?, ?, ?, ?, ?)
-        ''', (customer_name, clean_phone, party_size, booking_date, booking_time, table_num))
-        
+            INSERT INTO bookings (customer_name, phone, party_size, booking_date, booking_time, table_number, booking_token)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        ''', (customer_name, clean_phone, party_size, booking_date, booking_time, table_num, booking_token))
         conn.commit()
     finally:
         conn.close()
     
     countdown_text = time_until_booking(booking_date, booking_time)
-    
-    return f"""
+    response = HTMLResponse(f"""
     <!DOCTYPE html>
     <html>
     <head>
@@ -464,11 +494,7 @@ def reserve_table(
             <div class="badge">✅ Confirmed</div>
             <h2>Thank you for your reservation, {customer_name}!</h2>
             <p style="color:#555;">Your table at <b>{RESTAURANT_NAME}</b> is locked in.</p>
-            
-            <div class="countdown">
-                ⏳ {countdown_text}
-            </div>
-            
+            <div class="countdown">⏳ {countdown_text}</div>
             <div class="details">
                 <b>Assigned Table:</b> Table #{table_num}<br>
                 <b>Date:</b> {booking_date}<br>
@@ -476,17 +502,88 @@ def reserve_table(
                 <b>Party Size:</b> {party_size} guests<br>
                 <b>Contact:</b> {clean_phone}
             </div>
-            
-            <a href="/" class="btn">← Make Another Booking</a>
+            <a href="/" class="btn">View / Manage My Reservation</a>
         </div>
     </body>
     </html>
-    """
+    """)
+    response.set_cookie(
+        key=CUSTOMER_COOKIE_NAME,
+        value=booking_token,
+        httponly=True,
+        samesite="lax",
+        path="/",
+        max_age=60 * 60 * 24 * 14,
+    )
+    return response
+
+@app.post("/booking/edit", response_class=HTMLResponse)
+def edit_booking(
+    request: Request,
+    booking_date: str = Form(...),
+    booking_time: str = Form(...)
+):
+    booking = get_customer_booking(request)
+    if not booking:
+        return RedirectResponse(url="/", status_code=303)
+    if not is_within_hours(booking_time):
+        return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
+
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT table_number FROM tables
+            WHERE capacity >= ?
+            AND table_number NOT IN (
+                SELECT table_number FROM bookings
+                WHERE booking_date = ? AND booking_time = ? AND id != ?
+            )
+            ORDER BY capacity ASC LIMIT 1
+        ''', (booking["party_size"], booking_date, booking_time, booking["id"]))
+        available_table = cursor.fetchone()
+        if not available_table:
+            return error_card(
+                "❌ Time Unavailable",
+                f"No tables are available for <b>{booking['party_size']} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
+            )
+        new_table = available_table[0]
+        cursor.execute('''
+            UPDATE bookings
+            SET booking_date = ?, booking_time = ?, table_number = ?
+            WHERE id = ?
+        ''', (booking_date, booking_time, new_table, booking["id"]))
+        conn.commit()
+        updated = conn.execute("SELECT * FROM bookings WHERE id = ?", (booking["id"],)).fetchone()
+    finally:
+        conn.close()
+
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        conn.row_factory = sqlite3.Row
+        updated = conn.execute("SELECT * FROM bookings WHERE id = ?", (booking["id"],)).fetchone()
+    finally:
+        conn.close()
+    return manage_booking_page(updated, notice="Reservation updated.")
+
+@app.post("/booking/cancel")
+def cancel_booking(request: Request):
+    token = request.cookies.get(CUSTOMER_COOKIE_NAME, "").strip()
+    if token:
+        conn = sqlite3.connect(DB_NAME, timeout=10)
+        try:
+            conn.execute("DELETE FROM bookings WHERE booking_token = ?", (token,))
+            conn.commit()
+        finally:
+            conn.close()
+    response = RedirectResponse(url="/", status_code=303)
+    response.delete_cookie(key=CUSTOMER_COOKIE_NAME, path="/")
+    return response
 
 # 4. Private Owner / Staff Page (/admin)
 @app.get("/admin", response_class=HTMLResponse)
 def admin_panel(request: Request):
-    if not is_authenticated(request):
+    if not is_admin_authenticated(request):
         return login_page(error=False)
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
@@ -531,7 +628,7 @@ def admin_panel(request: Request):
         <div class="top">
             <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
             <div class="nav-links">
-                <a href="/">Public Page</a>
+                <a href="/?new=1">Public Page</a>
                 <a href="/admin/logout">Lock</a>
             </div>
         </div>
@@ -547,7 +644,7 @@ def admin_login(request: Request, pin: str = Form(...)):
 
     response = RedirectResponse(url="/admin", status_code=303)
     response.set_cookie(
-        key=COOKIE_NAME,
+        key=ADMIN_COOKIE_NAME,
         value=make_session_token(ADMIN_PIN),
         httponly=True,
         samesite="lax",
@@ -559,7 +656,7 @@ def admin_login(request: Request, pin: str = Form(...)):
 @app.get("/admin/logout")
 def admin_logout():
     response = RedirectResponse(url="/admin", status_code=303)
-    response.delete_cookie(key=COOKIE_NAME, path="/admin")
+    response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/admin")
     return response
 
 @app.get("/admin/delete")
@@ -569,7 +666,7 @@ def delete_booking_get():
 # 5. Cancel / Clear Booking from Admin Panel
 @app.post("/admin/delete")
 def delete_booking(request: Request, booking_id: int = Form(...)):
-    if not is_authenticated(request):
+    if not is_admin_authenticated(request):
         return RedirectResponse(url="/admin", status_code=303)
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
