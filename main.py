@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from datetime import datetime, time, timedelta
+from urllib.parse import quote_plus
 import hashlib
 import hmac
 import os
@@ -11,13 +12,36 @@ import sqlite3
 app = FastAPI(title="Restaurant Booking System")
 DB_NAME = "restaurant.db"
 RESTAURANT_NAME = "Jogja Ayam Gepuk"
+
 BRANCHES = [
-    ("kajang", "Kajang"),
-    ("bangi", "Bangi"),
-    ("klcc", "KLCC"),
+    {
+        "key": "kajang",
+        "label": "Kajang",
+        "query": "Ayam Gepuk Jogja Prima Saujana Kajang",
+        "address": "Prima Saujana, Kajang, Selangor",
+        "lat": None,
+        "lng": None,
+    },
+    {
+        "key": "bangi",
+        "label": "Bangi",
+        "query": "Ayam Gepuk Jogja Bandar Baru Bangi Sek 7",
+        "address": "Seksyen 7, Bandar Baru Bangi, Selangor",
+        "lat": None,
+        "lng": None,
+    },
+    {
+        "key": "klcc",
+        "label": "KLCC",
+        "query": "Ayam Gepuk Jogja KLCC Kuala Lumpur",
+        "address": "KLCC, Kuala Lumpur",
+        "lat": None,
+        "lng": None,
+    },
 ]
-BRANCH_LABELS = dict(BRANCHES)
-DEFAULT_BRANCH = BRANCHES[0][0]
+BRANCH_MAP = {b["key"]: b for b in BRANCHES}
+BRANCH_LABELS = {b["key"]: b["label"] for b in BRANCHES}
+DEFAULT_BRANCH = BRANCHES[0]["key"]
 
 ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars or here
 COOKIE_SECRET = os.getenv("COOKIE_SECRET", "change-this-secret-key")
@@ -67,7 +91,8 @@ def init_db():
         cursor.execute("ALTER TABLE bookings ADD COLUMN booking_token TEXT")
 
     sample_tables = [(1, 2), (2, 2), (3, 4), (4, 4), (5, 6)]
-    for branch_key, _ in BRANCHES:
+    for b in BRANCHES:
+        branch_key = b["key"]
         existing_count = cursor.execute(
             "SELECT COUNT(*) FROM tables WHERE branch = ?",
             (branch_key,)
@@ -85,7 +110,33 @@ init_db()
 
 def normalize_branch(branch: str) -> str:
     cleaned = (branch or "").strip().lower()
-    return cleaned if cleaned in BRANCH_LABELS else DEFAULT_BRANCH
+    return cleaned if cleaned in BRANCH_MAP else DEFAULT_BRANCH
+
+def map_links(branch_key: str) -> dict:
+    info = BRANCH_MAP.get(branch_key, BRANCH_MAP[DEFAULT_BRANCH])
+    lat, lng = info.get("lat"), info.get("lng")
+    q = quote_plus(info["query"])
+    if lat is not None and lng is not None:
+        return {
+            "google": f"https://www.google.com/maps/search/?api=1&query={lat},{lng}",
+            "waze": f"https://waze.com/ul?ll={lat},{lng}&navigate=yes",
+            "apple": f"https://maps.apple.com/?ll={lat},{lng}&q={q}",
+        }
+    return {
+        "google": f"https://www.google.com/maps/search/?api=1&query={q}",
+        "waze": f"https://waze.com/ul?q={q}&navigate=yes",
+        "apple": f"https://maps.apple.com/?q={q}",
+    }
+
+def map_links_html(branch_key: str) -> str:
+    links = map_links(branch_key)
+    return (
+        f'<div class="map-links">'
+        f'<a href="{links["google"]}" target="_blank" rel="noopener">Google Maps</a>'
+        f'<a href="{links["waze"]}" target="_blank" rel="noopener">Waze</a>'
+        f'<a href="{links["apple"]}" target="_blank" rel="noopener">Apple Maps</a>'
+        f'</div>'
+    )
 
 def make_session_token(pin: str) -> str:
     return hmac.new(COOKIE_SECRET.encode(), pin.encode(), hashlib.sha256).hexdigest()
@@ -236,7 +287,8 @@ def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
     """)
 
 def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
-    branch_name = BRANCH_LABELS.get(booking["branch"], booking["branch"].title())
+    branch_key = normalize_branch(booking["branch"])
+    branch_name = BRANCH_LABELS.get(branch_key, branch_key.title())
     countdown_text = time_until_booking(booking["booking_date"], booking["booking_time"])
     notice_html = f'<div class="notice">{notice}</div>' if notice else ""
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -256,7 +308,9 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 13px; margin-bottom: 10px; }}
             .notice {{ background: #eef6ff; color: #0056b3; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 14px; text-align: center; }}
             .countdown {{ background: #eef6ff; color: #0056b3; padding: 12px; border-radius: 10px; font-size: 16px; font-weight: bold; margin: 14px 0; text-align: center; }}
-            .details {{ background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 16px; }}
+            .details {{ background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 12px; }}
+            .map-links {{ display: flex; gap: 8px; margin-bottom: 16px; }}
+            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
             label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
             input, button {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
@@ -285,6 +339,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
                 <b>Party Size:</b> {booking['party_size']} guests<br>
                 <b>Contact:</b> {booking['phone']}
             </div>
+            {map_links_html(branch_key)}
             <form id="edit-form" method="post" action="/booking/edit">
                 <label>Change Date</label>
                 <input id="edit_date" name="booking_date" type="date" min="{min_date_attr}" value="{booking['booking_date']}" required>
@@ -299,7 +354,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             </form>
         </div>
         <div class="links">
-            <a href="/?new=1">Book Another Table</a>
+            <a href="/?new=1">Choose Branch / Book Another</a>
             <a href="/admin">🔒 Staff Login</a>
         </div>
         {countdown_script(booking['booking_date'], booking['booking_time'])}
@@ -408,28 +463,34 @@ def login_page(error: bool = False) -> HTMLResponse:
                 <input type="password" name="pin" placeholder="PIN" required>
                 <button type="submit">Unlock Bookings</button>
             </form>
-            <a href="/">← Back to Public Booking Page</a>
+            <a href="/">← Back to Branch Selection</a>
         </div>
     </body>
     </html>
     """)
 
-# 2. Public Customer Page (shows active booking if cookie exists, unless ?new=1)
+# 2. Main Hub Page: Choose a Branch First (shows active booking if cookie exists, unless ?new=1)
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, new: int = 0, branch: str = ""):
+def home(request: Request, new: int = 0):
     if not new:
         existing = get_customer_booking(request)
         if existing:
             return manage_booking_page(existing)
 
-    selected_branch = normalize_branch(branch) if branch else DEFAULT_BRANCH
-    branch_buttons = "".join([
+    branch_cards = "".join([
         f"""
-        <button type="button" class="branch-btn {'active' if key == selected_branch else ''}" data-branch="{key}" onclick="selectBranch('{key}')">
-            📍 {label}
-        </button>
+        <div class="branch-card">
+            <div class="branch-top">
+                <div>
+                    <h3>📍 {RESTAURANT_NAME} — {b['label']}</h3>
+                    <p class="addr">{b['address']}</p>
+                </div>
+                <a class="reserve-btn" href="/book/{b['key']}">Reserve →</a>
+            </div>
+            {map_links_html(b['key'])}
+        </div>
         """
-        for key, label in BRANCHES
+        for b in BRANCHES
     ])
 
     return HTMLResponse(f"""
@@ -437,24 +498,19 @@ def home(request: Request, new: int = 0, branch: str = ""):
     <html>
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{RESTAURANT_NAME} — Table Booking</title>
+        <title>{RESTAURANT_NAME} — Choose a Branch</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
             .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 16px; }}
             .header h1 {{ margin: 0; font-size: 24px; }}
             .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
-            .branch-box {{ background: white; padding: 14px; border-radius: 12px; border: 1px solid #e5e5ea; margin-bottom: 16px; }}
-            .branch-title {{ font-size: 13px; font-weight: 700; color: #333; margin: 0 0 10px; }}
-            .branch-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }}
-            .branch-btn {{ width: 100%; padding: 11px 8px; margin: 0; border-radius: 10px; border: 1px solid #d1d1d6; background: #f9f9fb; color: #1c1c1e; font-size: 14px; font-weight: 600; cursor: pointer; }}
-            .branch-btn.active {{ background: #1c1c1e; color: white; border-color: #1c1c1e; }}
-            .form-box {{ background: white; padding: 18px; border-radius: 12px; border: 1px solid #e5e5ea; }}
-            label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
-            input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
-            input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
-            .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
-            .input-error {{ border-color: #d93025; }}
-            button[type="submit"] {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
+            .branch-card {{ background: white; padding: 16px; border-radius: 12px; border: 1px solid #e5e5ea; margin-bottom: 12px; }}
+            .branch-top {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }}
+            .branch-card h3 {{ margin: 0; font-size: 16px; }}
+            .addr {{ margin: 4px 0 0; font-size: 13px; color: #6e6e73; }}
+            .reserve-btn {{ background: #007AFF; color: white; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-weight: bold; font-size: 14px; white-space: nowrap; }}
+            .map-links {{ display: flex; gap: 8px; }}
+            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
             .staff-link {{ text-align: center; margin-top: 24px; font-size: 13px; }}
             .staff-link a {{ color: #8e8e93; text-decoration: none; }}
         </style>
@@ -462,20 +518,57 @@ def home(request: Request, new: int = 0, branch: str = ""):
     <body>
         <div class="header">
             <h1>{RESTAURANT_NAME}</h1>
-            <p>Online Table Reservation</p>
+            <p>Select a branch to reserve a table or open directions</p>
         </div>
+        {branch_cards}
+        <div class="staff-link">
+            <a href="/admin">🔒 Staff / Owner Login</a>
+        </div>
+    </body>
+    </html>
+    """)
 
-        <div class="branch-box">
-            <p class="branch-title">Tap a Branch to Reserve</p>
-            <div class="branch-grid">
-                {branch_buttons}
-            </div>
+# 2b. Dedicated Branch Reservation Form
+@app.get("/book/{branch_key}", response_class=HTMLResponse)
+def book_branch(branch_key: str):
+    key = normalize_branch(branch_key)
+    info = BRANCH_MAP[key]
+
+    return HTMLResponse(f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Reserve — {RESTAURANT_NAME} ({info['label']})</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 16px; }}
+            .header h1 {{ margin: 0; font-size: 24px; }}
+            .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            .form-box {{ background: white; padding: 18px; border-radius: 12px; border: 1px solid #e5e5ea; }}
+            .map-links {{ display: flex; gap: 8px; margin-bottom: 14px; }}
+            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
+            label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
+            input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
+            input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
+            .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
+            .input-error {{ border-color: #d93025; }}
+            button[type="submit"] {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
+            .back-links {{ text-align: center; margin-top: 20px; font-size: 13px; display: flex; justify-content: center; gap: 18px; }}
+            .back-links a {{ color: #8e8e93; text-decoration: none; }}
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <h1>{RESTAURANT_NAME}</h1>
+            <p>{info['label']} Branch · {info['address']}</p>
         </div>
 
         <div class="form-box">
-            <h3 id="form-heading" style="margin-top:0;">🍽️ Reserve at {BRANCH_LABELS[selected_branch]}</h3>
+            <h3 style="margin-top:0;">🍽️ Reserve at {info['label']}</h3>
+            {map_links_html(key)}
             <form id="booking-form" action="/reserve" method="post">
-                <input id="branch-input" type="hidden" name="branch" value="{selected_branch}">
+                <input type="hidden" name="branch" value="{key}">
 
                 <label>Full Name</label>
                 <input name="customer_name" placeholder="e.g. Ali bin Ahmad" required>
@@ -496,29 +589,16 @@ def home(request: Request, new: int = 0, branch: str = ""):
                 <p id="time-error" class="field-error"></p>
                 <p id="form-error" class="field-error"></p>
 
-                <button type="submit">Reserve a Table</button>
+                <button type="submit">Reserve at {info['label']}</button>
             </form>
         </div>
 
-        <div class="staff-link">
-            <a href="/admin">🔒 Staff / Owner Login</a>
+        <div class="back-links">
+            <a href="/?new=1">← Change Branch</a>
+            <a href="/admin">🔒 Staff Login</a>
         </div>
 
         <script>
-            const branchLabels = {{
-                {", ".join(f'"{k}": "{v}"' for k, v in BRANCHES)}
-            }};
-            const branchInput = document.getElementById('branch-input');
-            const formHeading = document.getElementById('form-heading');
-
-            function selectBranch(key) {{
-                branchInput.value = key;
-                formHeading.textContent = `🍽️ Reserve at ${{branchLabels[key] || key}}`;
-                document.querySelectorAll('.branch-btn').forEach((btn) => {{
-                    btn.classList.toggle('active', btn.dataset.branch === key);
-                }});
-            }}
-
             const pad = (n) => String(n).padStart(2, '0');
             const form = document.getElementById('booking-form');
             const dateInput = document.getElementById('booking_date');
@@ -684,8 +764,9 @@ def home(request: Request, new: int = 0, branch: str = ""):
     """)
 
 @app.get("/reserve")
-def reserve_get():
-    return RedirectResponse(url="/", status_code=303)
+def reserve_get(branch: str = ""):
+    key = normalize_branch(branch) if branch else ""
+    return RedirectResponse(url=f"/book/{key}" if key else "/", status_code=303)
 
 # 3. Customer Confirmation / Thank You Page
 @app.post("/reserve", response_class=HTMLResponse)
@@ -701,15 +782,15 @@ def reserve_table(
     branch_name = BRANCH_LABELS[branch_key]
 
     if not is_not_past_date(booking_date):
-        return error_card("❌ Invalid Date", "Reservations can only be made for <b>today or a future date</b>.")
+        return error_card("❌ Invalid Date", "Reservations can only be made for <b>today or a future date</b>.", f"/book/{branch_key}")
     if not is_within_hours(booking_time):
-        return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
+        return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.", f"/book/{branch_key}")
     if not is_valid_lead_time(booking_date, booking_time):
-        return error_card("❌ Too Soon", "Reservations must be at least <b>1 hour from now</b> so we can prepare your table.")
+        return error_card("❌ Too Soon", "Reservations must be at least <b>1 hour from now</b> so we can prepare your table.", f"/book/{branch_key}")
     if party_size < 1 or party_size > 6:
-        return error_card("❌ Invalid Party Size", "Reservations are only available for <b>1 to 6 guests</b>.")
+        return error_card("❌ Invalid Party Size", "Reservations are only available for <b>1 to 6 guests</b>.", f"/book/{branch_key}")
     if not is_valid_phone(phone):
-        return error_card("❌ Invalid Phone Number", "Please enter a valid mobile number (e.g. <b>012-3456789</b> or <b>011-23456789</b>).")
+        return error_card("❌ Invalid Phone Number", "Please enter a valid mobile number (e.g. <b>012-3456789</b> or <b>011-23456789</b>).", f"/book/{branch_key}")
 
     clean_phone = normalize_phone(phone)
     booking_token = secrets.token_urlsafe(24)
@@ -730,7 +811,8 @@ def reserve_table(
         if not available_table:
             return error_card(
                 f"❌ Sorry, {customer_name}",
-                f"No tables are available at <b>{branch_name}</b> for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
+                f"No tables are available at <b>{branch_name}</b> for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>.",
+                f"/book/{branch_key}"
             )
 
         table_num = available_table[0]
@@ -754,8 +836,10 @@ def reserve_table(
             .confirm-card {{ background: white; border: 1px solid #d1e7dd; padding: 24px; border-radius: 14px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }}
             .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }}
             .countdown {{ background: #eef6ff; color: #0056b3; padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
-            .details {{ text-align: left; background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; }}
-            a.btn {{ display: block; margin-top: 20px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+            .details {{ text-align: left; background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 12px; }}
+            .map-links {{ display: flex; gap: 8px; margin-bottom: 12px; }}
+            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
+            a.btn {{ display: block; margin-top: 14px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
         </style>
     </head>
     <body>
@@ -771,6 +855,7 @@ def reserve_table(
                 <b>Party Size:</b> {party_size} guests<br>
                 <b>Contact:</b> {clean_phone}
             </div>
+            {map_links_html(branch_key)}
             <a href="/" class="btn">View / Manage My Reservation</a>
         </div>
         {countdown_script(booking_date, booking_time)}
@@ -880,8 +965,8 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
     filter_links = [
         f'<a class="chip {all_active}" href="/admin?branch=all">All</a>'
     ] + [
-        f'<a class="chip {"active" if branch_filter == k else ""}" href="/admin?branch={k}">{v}</a>'
-        for k, v in BRANCHES
+        f'<a class="chip {"active" if branch_filter == b["key"] else ""}" href="/admin?branch={b["key"]}">{b["label"]}</a>'
+        for b in BRANCHES
     ]
 
     cards = "".join([
@@ -921,7 +1006,7 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
         <div class="top">
             <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
             <div class="nav-links">
-                <a href="/?new=1">Public Page</a>
+                <a href="/?new=1">Branch Hub</a>
                 <a href="/admin/logout">Lock</a>
             </div>
         </div>
