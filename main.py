@@ -4,6 +4,7 @@ from datetime import datetime, time, timedelta
 from urllib.parse import quote_plus
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -15,35 +16,71 @@ RESTAURANT_NAME = "Jogja Ayam Gepuk"
 
 BRANCHES = [
     {
-        "key": "kajang",
-        "label": "Kajang",
-        "query": "Ayam Gepuk Jogja Prima Saujana Kajang",
+        "key": "bandar-seri-putra",
+        "label": "Bandar Seri Putra, Kajang",
+        "state": "Selangor",
+        "address": "D1, 16-2, Jalan Seri Putra 1/2, Bandar Seri Putra, 43000 Kajang, Selangor",
+        "hours": "11:30 AM – 9:30 PM (Daily)",
+        "query": "Restoran Jogja Ayam Gepuk Bandar Seri Putra Kajang",
+        "lat": 2.8837,
+        "lng": 101.7924,
+    },
+    {
+        "key": "prima-saujana",
+        "label": "Prima Saujana, Kajang",
+        "state": "Selangor",
         "address": "Prima Saujana, Kajang, Selangor",
-        "lat": None,
-        "lng": None,
+        "hours": "11:30 AM – 9:30 PM (Daily)",
+        "query": "Restoran Jogja Ayam Gepuk Prima Saujana Kajang",
+        "lat": 3.0033,
+        "lng": 101.8012,
     },
     {
-        "key": "bangi",
-        "label": "Bangi",
-        "query": "Ayam Gepuk Jogja Bandar Baru Bangi Sek 7",
+        "key": "bandar-baru-bangi",
+        "label": "Bandar Baru Bangi (Seksyen 7)",
+        "state": "Selangor",
         "address": "Seksyen 7, Bandar Baru Bangi, Selangor",
-        "lat": None,
-        "lng": None,
+        "hours": "11:30 AM – 9:15 PM (Fri break: 12:30 PM – 3:00 PM)",
+        "query": "Restoran Jogja Ayam Gepuk Bandar Baru Bangi Seksyen 7",
+        "lat": 2.9665,
+        "lng": 101.7745,
     },
     {
-        "key": "klcc",
-        "label": "KLCC",
-        "query": "Ayam Gepuk Jogja KLCC Kuala Lumpur",
-        "address": "KLCC, Kuala Lumpur",
-        "lat": None,
-        "lng": None,
+        "key": "shah-alam-sek-7",
+        "label": "Shah Alam (Seksyen 7)",
+        "state": "Selangor",
+        "address": "Seksyen 7, Shah Alam, Selangor",
+        "hours": "11:30 AM – 9:15 PM (Daily)",
+        "query": "Restoran Jogja Ayam Gepuk Shah Alam Seksyen 7",
+        "lat": 3.0668,
+        "lng": 101.4906,
+    },
+    {
+        "key": "wangsa-maju",
+        "label": "Wangsa Maju (Seksyen 5)",
+        "state": "Kuala Lumpur",
+        "address": "76 G, Jalan Wangsa Delima 6, Seksyen 5, Wangsa Maju, 53300 Kuala Lumpur",
+        "hours": "11:30 AM – 9:30 PM (Daily)",
+        "query": "Ayam Gepuk Jogja Wangsa Maju Kuala Lumpur",
+        "lat": 3.1972,
+        "lng": 101.7419,
+    },
+    {
+        "key": "lakefields-sg-besi",
+        "label": "Lakefields, Sungai Besi",
+        "state": "Kuala Lumpur",
+        "address": "Lakefields, Sungai Besi, 57000 Kuala Lumpur",
+        "hours": "11:30 AM – 9:30 PM (Daily)",
+        "query": "Restoran Jogja Ayam Gepuk Lakefields Sungai Besi",
+        "lat": 3.0581,
+        "lng": 101.7097,
     },
 ]
 BRANCH_MAP = {b["key"]: b for b in BRANCHES}
 BRANCH_LABELS = {b["key"]: b["label"] for b in BRANCHES}
 DEFAULT_BRANCH = BRANCHES[0]["key"]
 
-ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars or here
+ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars
 COOKIE_SECRET = os.getenv("COOKIE_SECRET", "change-this-secret-key")
 ADMIN_COOKIE_NAME = "admin_session"
 CUSTOMER_COOKIE_NAME = "customer_booking"
@@ -59,7 +96,7 @@ def init_db():
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS tables (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            branch TEXT NOT NULL DEFAULT 'kajang',
+            branch TEXT NOT NULL DEFAULT 'bandar-seri-putra',
             table_number INTEGER NOT NULL,
             capacity INTEGER NOT NULL,
             UNIQUE(branch, table_number)
@@ -69,7 +106,7 @@ def init_db():
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS bookings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            branch TEXT NOT NULL DEFAULT 'kajang',
+            branch TEXT NOT NULL DEFAULT 'bandar-seri-putra',
             customer_name TEXT NOT NULL,
             phone TEXT NOT NULL,
             party_size INTEGER NOT NULL,
@@ -82,11 +119,11 @@ def init_db():
 
     table_cols = [row[1] for row in cursor.execute("PRAGMA table_info(tables)").fetchall()]
     if "branch" not in table_cols:
-        cursor.execute("ALTER TABLE tables ADD COLUMN branch TEXT NOT NULL DEFAULT 'kajang'")
+        cursor.execute(f"ALTER TABLE tables ADD COLUMN branch TEXT NOT NULL DEFAULT '{DEFAULT_BRANCH}'")
 
     booking_cols = [row[1] for row in cursor.execute("PRAGMA table_info(bookings)").fetchall()]
     if "branch" not in booking_cols:
-        cursor.execute("ALTER TABLE bookings ADD COLUMN branch TEXT NOT NULL DEFAULT 'kajang'")
+        cursor.execute(f"ALTER TABLE bookings ADD COLUMN branch TEXT NOT NULL DEFAULT '{DEFAULT_BRANCH}'")
     if "booking_token" not in booking_cols:
         cursor.execute("ALTER TABLE bookings ADD COLUMN booking_token TEXT")
 
@@ -114,29 +151,83 @@ def normalize_branch(branch: str) -> str:
 
 def map_links(branch_key: str) -> dict:
     info = BRANCH_MAP.get(branch_key, BRANCH_MAP[DEFAULT_BRANCH])
-    lat, lng = info.get("lat"), info.get("lng")
     q = quote_plus(info["query"])
-    if lat is not None and lng is not None:
-        return {
-            "google": f"https://www.google.com/maps/search/?api=1&query={lat},{lng}",
-            "waze": f"https://waze.com/ul?ll={lat},{lng}&navigate=yes",
-            "apple": f"https://maps.apple.com/?ll={lat},{lng}&q={q}",
-        }
     return {
         "google": f"https://www.google.com/maps/search/?api=1&query={q}",
         "waze": f"https://waze.com/ul?q={q}&navigate=yes",
         "apple": f"https://maps.apple.com/?q={q}",
     }
 
-def map_links_html(branch_key: str) -> str:
+def directions_dropdown_html(branch_key: str) -> str:
     links = map_links(branch_key)
     return (
-        f'<div class="map-links">'
+        f'<div class="dir-wrap">'
+        f'<button type="button" class="dir-toggle" onclick="toggleDir(this)">📍 Directions ▾</button>'
+        f'<div class="dir-menu">'
         f'<a href="{links["google"]}" target="_blank" rel="noopener">Google Maps</a>'
-        f'<a href="{links["waze"]}" target="_blank" rel="noopener">Waze</a>'
         f'<a href="{links["apple"]}" target="_blank" rel="noopener">Apple Maps</a>'
+        f'<a href="{links["waze"]}" target="_blank" rel="noopener">Waze</a>'
+        f'</div>'
         f'</div>'
     )
+
+SHARED_NAV_CSS = """
+.topbar { display: flex; justify-content: space-between; align-items: center; background: #1c1c1e; color: white; padding: 14px 16px; border-radius: 12px; margin-bottom: 16px; position: relative; }
+.topbar-title h1 { margin: 0; font-size: 20px; }
+.topbar-title p { margin: 2px 0 0; font-size: 12px; color: #aeaeb2; }
+.menu-btn { background: transparent; border: 1px solid #3a3a3c; color: white; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
+.menu-drawer { display: none; position: absolute; right: 12px; top: 58px; background: white; border: 1px solid #d1d1d6; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); min-width: 170px; z-index: 50; overflow: hidden; }
+.menu-drawer.open { display: block; }
+.menu-drawer a { display: block; padding: 12px 14px; color: #1c1c1e; text-decoration: none; font-size: 14px; font-weight: 600; border-bottom: 1px solid #f2f2f7; }
+.menu-drawer a:last-child { border-bottom: none; }
+.dir-wrap { position: relative; }
+.dir-toggle { width: 100%; padding: 9px 10px; margin: 0; border-radius: 8px; border: 1px solid #cce0ff; background: #eef6ff; color: #0056b3; font-size: 13px; font-weight: 600; cursor: pointer; }
+.dir-menu { display: none; margin-top: 6px; border: 1px solid #d1d1d6; border-radius: 8px; overflow: hidden; background: #fff; }
+.dir-menu.open { display: block; }
+.dir-menu a { display: block; padding: 9px 12px; text-decoration: none; font-size: 13px; font-weight: 600; color: #1c1c1e; border-bottom: 1px solid #f2f2f7; }
+.dir-menu a:last-child { border-bottom: none; }
+"""
+
+SHARED_NAV_JS = """
+<script>
+function toggleMenu() {
+    const drawer = document.getElementById('nav-drawer');
+    if (drawer) drawer.classList.toggle('open');
+}
+function toggleDir(btn) {
+    const menu = btn.nextElementSibling;
+    if (!menu) return;
+    const isOpen = menu.classList.contains('open');
+    document.querySelectorAll('.dir-menu.open').forEach((m) => m.classList.remove('open'));
+    if (!isOpen) menu.classList.add('open');
+}
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.menu-btn') && !e.target.closest('.menu-drawer')) {
+        const drawer = document.getElementById('nav-drawer');
+        if (drawer) drawer.classList.remove('open');
+    }
+    if (!e.target.closest('.dir-wrap')) {
+        document.querySelectorAll('.dir-menu.open').forEach((m) => m.classList.remove('open'));
+    }
+});
+</script>
+"""
+
+def topbar_html(subtitle: str) -> str:
+    return f"""
+    <div class="topbar">
+        <div class="topbar-title">
+            <h1>{RESTAURANT_NAME}</h1>
+            <p>{subtitle}</p>
+        </div>
+        <button type="button" class="menu-btn" aria-label="Open menu" onclick="toggleMenu()">☰</button>
+        <div id="nav-drawer" class="menu-drawer">
+            <a href="/?new=1">🏠 Branches</a>
+            <a href="/contact">📞 Contact Us</a>
+            <a href="/admin">🔒 Admin Login</a>
+        </div>
+    </div>
+    """
 
 def make_session_token(pin: str) -> str:
     return hmac.new(COOKIE_SECRET.encode(), pin.encode(), hashlib.sha256).hexdigest()
@@ -160,21 +251,17 @@ def get_customer_booking(request: Request):
     finally:
         conn.close()
 
-# Helper: Calculate how long from now until the reservation
 def time_until_booking(date_str: str, time_str: str) -> str:
     try:
         booking_dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
         now = datetime.now()
         diff = booking_dt - now
         total_seconds = int(diff.total_seconds())
-
         if total_seconds <= 0:
             return "See you at the restaurant!"
-
         days = total_seconds // 86400
         hours = (total_seconds % 86400) // 3600
         minutes = (total_seconds % 3600) // 60
-
         parts = []
         if days > 0:
             parts.append(f"{days} day{'s' if days != 1 else ''}")
@@ -182,7 +269,6 @@ def time_until_booking(date_str: str, time_str: str) -> str:
             parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
         if minutes > 0 or not parts:
             parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
-
         return "In " + ", ".join(parts)
     except Exception:
         return "Scheduled"
@@ -271,7 +357,7 @@ def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>{title}</title>
         <style>
-            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; background: #f9f9fb; }}
             .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
             a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
         </style>
@@ -288,7 +374,7 @@ def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
 
 def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
     branch_key = normalize_branch(booking["branch"])
-    branch_name = BRANCH_LABELS.get(branch_key, branch_key.title())
+    branch_info = BRANCH_MAP[branch_key]
     countdown_text = time_until_booking(booking["booking_date"], booking["booking_time"])
     notice_html = f'<div class="notice">{notice}</div>' if notice else ""
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -301,46 +387,39 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
         <title>Your Reservation — {RESTAURANT_NAME}</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
-            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 20px; }}
-            .header h1 {{ margin: 0; font-size: 24px; }}
-            .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            {SHARED_NAV_CSS}
             .card {{ background: white; border: 1px solid #d1e7dd; padding: 20px; border-radius: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }}
             .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 13px; margin-bottom: 10px; }}
             .notice {{ background: #eef6ff; color: #0056b3; padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 14px; text-align: center; }}
             .countdown {{ background: #eef6ff; color: #0056b3; padding: 12px; border-radius: 10px; font-size: 16px; font-weight: bold; margin: 14px 0; text-align: center; }}
             .details {{ background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 12px; }}
-            .map-links {{ display: flex; gap: 8px; margin-bottom: 16px; }}
-            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
             label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
-            input, button {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
+            input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
             .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
             .input-error {{ border-color: #d93025; }}
             .save-btn {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 10px; cursor: pointer; }}
             .cancel-btn {{ background: #ff3b30; color: white; border: none; font-weight: bold; margin-top: 8px; cursor: pointer; }}
-            .links {{ text-align: center; margin-top: 18px; font-size: 13px; display: flex; justify-content: center; gap: 18px; }}
+            .links {{ text-align: center; margin-top: 18px; font-size: 13px; }}
             .links a {{ color: #6e6e73; text-decoration: none; }}
         </style>
     </head>
     <body>
-        <div class="header">
-            <h1>{RESTAURANT_NAME}</h1>
-            <p>{branch_name} Branch · Your Active Reservation</p>
-        </div>
+        {topbar_html(f"{branch_info['label']} · Active Reservation")}
         <div class="card">
             <div class="badge">✅ Reserved</div>
             <h3 style="margin:4px 0 8px;">{booking['customer_name']}</h3>
             {notice_html}
             <div id="live-countdown" class="countdown">⏳ {countdown_text}</div>
             <div class="details">
-                <b>Branch:</b> {branch_name}<br>
+                <b>Branch:</b> {branch_info['label']}<br>
                 <b>Date:</b> {booking['booking_date']}<br>
                 <b>Time:</b> {format_12h(booking['booking_time'])}<br>
                 <b>Party Size:</b> {booking['party_size']} guests<br>
                 <b>Contact:</b> {booking['phone']}
             </div>
-            {map_links_html(branch_key)}
-            <form id="edit-form" method="post" action="/booking/edit">
+            {directions_dropdown_html(branch_key)}
+            <form id="edit-form" method="post" action="/booking/edit" style="margin-top:12px;">
                 <label>Change Date</label>
                 <input id="edit_date" name="booking_date" type="date" min="{min_date_attr}" value="{booking['booking_date']}" required>
                 <p id="edit-date-error" class="field-error"></p>
@@ -354,9 +433,9 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             </form>
         </div>
         <div class="links">
-            <a href="/?new=1">Choose Branch / Book Another</a>
-            <a href="/admin">🔒 Staff Login</a>
+            <a href="/?new=1">Choose Branch / Book Another Table</a>
         </div>
+        {SHARED_NAV_JS}
         {countdown_script(booking['booking_date'], booking['booking_time'])}
         <script>
             const pad = (n) => String(n).padStart(2, '0');
@@ -373,54 +452,26 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
                 const minTime = `${{pad(earliest.getHours())}}:${{pad(earliest.getMinutes())}}`;
                 return {{ today, minTime, earliestDate: `${{earliest.getFullYear()}}-${{pad(earliest.getMonth() + 1)}}-${{pad(earliest.getDate())}}` }};
             }}
-
             function validateEditDate() {{
                 const {{ today }} = getNowParts();
                 editDate.min = today;
                 const val = editDate.value;
-                if (!val) {{
-                    editDateError.textContent = '';
-                    editDate.classList.remove('input-error');
-                    return false;
-                }}
-                if (val < today) {{
-                    editDateError.textContent = 'Past dates are not allowed. Choose today or later.';
-                    editDate.classList.add('input-error');
-                    return false;
-                }}
-                editDateError.textContent = '';
-                editDate.classList.remove('input-error');
-                return true;
+                if (!val) {{ editDateError.textContent = ''; editDate.classList.remove('input-error'); return false; }}
+                if (val < today) {{ editDateError.textContent = 'Past dates are not allowed. Choose today or later.'; editDate.classList.add('input-error'); return false; }}
+                editDateError.textContent = ''; editDate.classList.remove('input-error'); return true;
             }}
-
             function validateEditTime() {{
                 const {{ today, minTime, earliestDate }} = getNowParts();
                 const val = editTime.value;
-                if (!val) {{
-                    editTimeError.textContent = '';
-                    editTime.classList.remove('input-error');
-                    return false;
-                }}
-                if (val < '11:30') {{
-                    editTimeError.textContent = 'Restaurant opens at 11:30 AM. Please choose 11:30 AM or later.';
-                    editTime.classList.add('input-error');
-                    return false;
-                }}
-                if (val > '20:30') {{
-                    editTimeError.textContent = 'Last reservation is at 8:30 PM.';
-                    editTime.classList.add('input-error');
-                    return false;
-                }}
+                if (!val) {{ editTimeError.textContent = ''; editTime.classList.remove('input-error'); return false; }}
+                if (val < '11:30') {{ editTimeError.textContent = 'Restaurant opens at 11:30 AM. Please choose 11:30 AM or later.'; editTime.classList.add('input-error'); return false; }}
+                if (val > '20:30') {{ editTimeError.textContent = 'Last reservation is at 8:30 PM.'; editTime.classList.add('input-error'); return false; }}
                 if (editDate.value === today && (earliestDate > today || val < minTime)) {{
                     editTimeError.textContent = 'Reservations must be at least 1 hour from now so we can prepare your table.';
-                    editTime.classList.add('input-error');
-                    return false;
+                    editTime.classList.add('input-error'); return false;
                 }}
-                editTimeError.textContent = '';
-                editTime.classList.remove('input-error');
-                return true;
+                editTimeError.textContent = ''; editTime.classList.remove('input-error'); return true;
             }}
-
             editDate.addEventListener('input', () => {{ validateEditDate(); validateEditTime(); }});
             editDate.addEventListener('change', () => {{ validateEditDate(); validateEditTime(); }});
             editDate.addEventListener('blur', () => {{ validateEditDate(); validateEditTime(); }});
@@ -428,11 +479,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             editTime.addEventListener('change', validateEditTime);
             editTime.addEventListener('blur', validateEditTime);
             editForm.addEventListener('submit', (e) => {{
-                const okDate = validateEditDate();
-                const okTime = validateEditTime();
-                if (!okDate || !okTime) {{
-                    e.preventDefault();
-                }}
+                if (!validateEditDate() || !validateEditTime()) e.preventDefault();
             }});
         </script>
     </body>
@@ -448,7 +495,7 @@ def login_page(error: bool = False) -> HTMLResponse:
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Staff Login — {RESTAURANT_NAME}</title>
         <style>
-            body {{ font-family: -apple-system, sans-serif; max-width: 400px; margin: 60px auto; padding: 20px; text-align: center; background: #f9f9fb; }}
+            body {{ font-family: -apple-system, sans-serif; max-width: 400px; margin: 40px auto; padding: 20px; text-align: center; background: #f9f9fb; }}
             .box {{ background: white; padding: 24px; border-radius: 12px; border: 1px solid #ddd; }}
             input, button {{ width: 100%; padding: 12px; margin: 8px 0; box-sizing: border-box; font-size: 18px; border-radius: 8px; border: 1px solid #ccc; text-align: center; }}
             button {{ background: #1c1c1e; color: white; border: none; font-weight: bold; cursor: pointer; }}
@@ -463,13 +510,13 @@ def login_page(error: bool = False) -> HTMLResponse:
                 <input type="password" name="pin" placeholder="PIN" required>
                 <button type="submit">Unlock Bookings</button>
             </form>
-            <a href="/">← Back to Branch Selection</a>
+            <a href="/">← Back to Branches</a>
         </div>
     </body>
     </html>
     """)
 
-# 2. Main Hub Page: Choose a Branch First (shows active booking if cookie exists, unless ?new=1)
+# 2. Main Hub Page: Choose a Branch First (with Sort By + Directions Dropdown)
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, new: int = 0):
     if not new:
@@ -479,18 +526,23 @@ def home(request: Request, new: int = 0):
 
     branch_cards = "".join([
         f"""
-        <div class="branch-card">
+        <div class="branch-card" data-name="{b['label'].lower()}" data-lat="{b['lat']}" data-lng="{b['lng']}" data-order="{idx}">
             <div class="branch-top">
                 <div>
-                    <h3>📍 {RESTAURANT_NAME} — {b['label']}</h3>
+                    <span class="state-pill">{b['state']}</span>
+                    <h3>{b['label']}</h3>
                     <p class="addr">{b['address']}</p>
+                    <p class="hours">🕒 {b['hours']}</p>
+                    <p class="dist-label" style="display:none;"></p>
                 </div>
-                <a class="reserve-btn" href="/book/{b['key']}">Reserve →</a>
             </div>
-            {map_links_html(b['key'])}
+            <div class="card-actions">
+                <a class="reserve-btn" href="/book/{b['key']}">Reserve Table →</a>
+                {directions_dropdown_html(b['key'])}
+            </div>
         </div>
         """
-        for b in BRANCHES
+        for idx, b in enumerate(BRANCHES)
     ])
 
     return HTMLResponse(f"""
@@ -501,34 +553,149 @@ def home(request: Request, new: int = 0):
         <title>{RESTAURANT_NAME} — Choose a Branch</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
-            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 16px; }}
-            .header h1 {{ margin: 0; font-size: 24px; }}
-            .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            {SHARED_NAV_CSS}
+            .sort-bar {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }}
+            .sort-bar label {{ font-size: 13px; font-weight: 600; color: #3a3a3c; }}
+            .sort-bar select {{ padding: 8px 10px; border-radius: 8px; border: 1px solid #d1d1d6; background: white; font-size: 14px; color: #111; }}
+            #sort-status {{ font-size: 12px; color: #6e6e73; margin: -4px 0 10px; min-height: 16px; }}
             .branch-card {{ background: white; padding: 16px; border-radius: 12px; border: 1px solid #e5e5ea; margin-bottom: 12px; }}
-            .branch-top {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }}
-            .branch-card h3 {{ margin: 0; font-size: 16px; }}
-            .addr {{ margin: 4px 0 0; font-size: 13px; color: #6e6e73; }}
-            .reserve-btn {{ background: #007AFF; color: white; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-weight: bold; font-size: 14px; white-space: nowrap; }}
-            .map-links {{ display: flex; gap: 8px; }}
-            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
-            .staff-link {{ text-align: center; margin-top: 24px; font-size: 13px; }}
-            .staff-link a {{ color: #8e8e93; text-decoration: none; }}
+            .state-pill {{ display: inline-block; font-size: 11px; font-weight: 700; color: #0056b3; background: #eef6ff; padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; }}
+            .branch-card h3 {{ margin: 0; font-size: 17px; color: #1c1c1e; }}
+            .addr {{ margin: 5px 0 0; font-size: 13px; color: #555; }}
+            .hours {{ margin: 4px 0 0; font-size: 12px; color: #6e6e73; }}
+            .dist-label {{ margin: 6px 0 0; font-size: 12px; font-weight: 600; color: #0f5132; }}
+            .card-actions {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; align-items: start; }}
+            .reserve-btn {{ display: block; text-align: center; background: #007AFF; color: white; text-decoration: none; padding: 9px 10px; border-radius: 8px; font-weight: bold; font-size: 13px; }}
         </style>
     </head>
     <body>
-        <div class="header">
-            <h1>{RESTAURANT_NAME}</h1>
-            <p>Select a branch to reserve a table or open directions</p>
+        {topbar_html("Select a branch to reserve a table")}
+        <div class="sort-bar">
+            <label for="sort-select">Sort branches by:</label>
+            <select id="sort-select">
+                <option value="default">Default (By State)</option>
+                <option value="alpha">Alphabetical (A–Z)</option>
+                <option value="closest">Closest to Me</option>
+            </select>
         </div>
-        {branch_cards}
-        <div class="staff-link">
-            <a href="/admin">🔒 Staff / Owner Login</a>
+        <p id="sort-status"></p>
+        <div id="branch-list">
+            {branch_cards}
         </div>
+        {SHARED_NAV_JS}
+        <script>
+            const listEl = document.getElementById('branch-list');
+            const sortSelect = document.getElementById('sort-select');
+            const statusEl = document.getElementById('sort-status');
+
+            function haversineKm(lat1, lon1, lat2, lon2) {{
+                const R = 6371;
+                const dLat = (lat2 - lat1) * Math.PI / 180;
+                const dLon = (lon2 - lon1) * Math.PI / 180;
+                const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                          Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                          Math.sin(dLon / 2) * Math.sin(dLon / 2);
+                return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+            }}
+
+            function applySort(mode) {{
+                const cards = Array.from(listEl.querySelectorAll('.branch-card'));
+                if (mode === 'default') {{
+                    statusEl.textContent = '';
+                    cards.forEach((c) => {{
+                        const d = c.querySelector('.dist-label');
+                        if (d) d.style.display = 'none';
+                    }});
+                    cards.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
+                    cards.forEach((c) => listEl.appendChild(c));
+                }} else if (mode === 'alpha') {{
+                    statusEl.textContent = '';
+                    cards.sort((a, b) => a.dataset.name.localeCompare(b.dataset.name));
+                    cards.forEach((c) => listEl.appendChild(c));
+                }} else if (mode === 'closest') {{
+                    if (!navigator.geolocation) {{
+                        statusEl.textContent = 'Location is not supported by this browser.';
+                        return;
+                    }}
+                    statusEl.textContent = 'Finding your location…';
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => {{
+                            const uLat = pos.coords.latitude;
+                            const uLng = pos.coords.longitude;
+                            cards.forEach((c) => {{
+                                const km = haversineKm(uLat, uLng, Number(c.dataset.lat), Number(c.dataset.lng));
+                                c.dataset.dist = String(km);
+                                const d = c.querySelector('.dist-label');
+                                if (d) {{
+                                    d.textContent = `~${{km.toFixed(1)}} km away`;
+                                    d.style.display = 'block';
+                                }}
+                            }});
+                            cards.sort((a, b) => Number(a.dataset.dist) - Number(b.dataset.dist));
+                            cards.forEach((c) => listEl.appendChild(c));
+                            statusEl.textContent = 'Sorted by closest branch (approximate distance).';
+                        }},
+                        () => {{
+                            statusEl.textContent = 'Location permission denied. Showing current order.';
+                        }}
+                    );
+                }}
+            }}
+
+            sortSelect.addEventListener('change', () => applySort(sortSelect.value));
+        </script>
     </body>
     </html>
     """)
 
-# 2b. Dedicated Branch Reservation Form
+# 2b. Contact Us Page
+@app.get("/contact", response_class=HTMLResponse)
+def contact_page():
+    branch_rows = "".join([
+        f"""
+        <div class="c-card">
+            <h3>{b['label']}</h3>
+            <p class="addr">{b['address']}</p>
+            <p class="hours">🕒 {b['hours']}</p>
+            {directions_dropdown_html(b['key'])}
+        </div>
+        """
+        for b in BRANCHES
+    ])
+    return HTMLResponse(f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Contact Us — {RESTAURANT_NAME}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            {SHARED_NAV_CSS}
+            .box, .c-card {{ background: white; padding: 16px; border-radius: 12px; border: 1px solid #e5e5ea; margin-bottom: 12px; }}
+            .c-card h3 {{ margin: 0 0 4px; font-size: 16px; }}
+            .addr {{ margin: 0; font-size: 13px; color: #555; }}
+            .hours {{ margin: 4px 0 10px; font-size: 12px; color: #6e6e73; }}
+            .back-btn {{ display: block; text-align: center; padding: 12px; background: #1c1c1e; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; margin-top: 8px; }}
+        </style>
+    </head>
+    <body>
+        {topbar_html("Contact Us")}
+        <div class="box">
+            <h3 style="margin-top:0;">📞 General Inquiries & Catering</h3>
+            <p style="font-size:14px; color:#333; line-height:1.7; margin:0;">
+                <b>HQ WhatsApp / Phone:</b> Update in <code>contact_page()</code><br>
+                <b>Socials:</b> @jogjaayamgepukhq (TikTok / Instagram)<br>
+                <b>Daily Hours:</b> 11:30 AM – 9:30 PM
+            </p>
+        </div>
+        {branch_rows}
+        <a href="/?new=1" class="back-btn">← Back to Branches</a>
+        {SHARED_NAV_JS}
+    </body>
+    </html>
+    """)
+
+# 2c. Dedicated Branch Reservation Form
 @app.get("/book/{branch_key}", response_class=HTMLResponse)
 def book_branch(branch_key: str):
     key = normalize_branch(branch_key)
@@ -542,32 +709,26 @@ def book_branch(branch_key: str):
         <title>Reserve — {RESTAURANT_NAME} ({info['label']})</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
-            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 16px; }}
-            .header h1 {{ margin: 0; font-size: 24px; }}
-            .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            {SHARED_NAV_CSS}
             .form-box {{ background: white; padding: 18px; border-radius: 12px; border: 1px solid #e5e5ea; }}
-            .map-links {{ display: flex; gap: 8px; margin-bottom: 14px; }}
-            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
+            .meta {{ font-size: 13px; color: #555; margin: 4px 0 12px; }}
             label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
             input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
             .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
             .input-error {{ border-color: #d93025; }}
             button[type="submit"] {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
-            .back-links {{ text-align: center; margin-top: 20px; font-size: 13px; display: flex; justify-content: center; gap: 18px; }}
+            .back-links {{ text-align: center; margin-top: 20px; font-size: 13px; }}
             .back-links a {{ color: #8e8e93; text-decoration: none; }}
         </style>
     </head>
     <body>
-        <div class="header">
-            <h1>{RESTAURANT_NAME}</h1>
-            <p>{info['label']} Branch · {info['address']}</p>
-        </div>
-
+        {topbar_html(f"{info['label']} Branch")}
         <div class="form-box">
-            <h3 style="margin-top:0;">🍽️ Reserve at {info['label']}</h3>
-            {map_links_html(key)}
-            <form id="booking-form" action="/reserve" method="post">
+            <h3 style="margin:0;">🍽️ Reserve at {info['label']}</h3>
+            <p class="meta">{info['address']}<br>🕒 {info['hours']}</p>
+            {directions_dropdown_html(key)}
+            <form id="booking-form" action="/reserve" method="post" style="margin-top:10px;">
                 <input type="hidden" name="branch" value="{key}">
 
                 <label>Full Name</label>
@@ -595,9 +756,9 @@ def book_branch(branch_key: str):
 
         <div class="back-links">
             <a href="/?new=1">← Change Branch</a>
-            <a href="/admin">🔒 Staff Login</a>
         </div>
 
+        {SHARED_NAV_JS}
         <script>
             const pad = (n) => String(n).padStart(2, '0');
             const form = document.getElementById('booking-form');
@@ -618,145 +779,63 @@ def book_branch(branch_key: str):
                 const minTime = `${{pad(earliest.getHours())}}:${{pad(earliest.getMinutes())}}`;
                 return {{ today, minTime, earliestDate: `${{earliest.getFullYear()}}-${{pad(earliest.getMonth() + 1)}}-${{pad(earliest.getDate())}}` }};
             }}
-
             const initParts = getNowParts();
             dateInput.min = initParts.today;
-            if (!dateInput.value) {{
-                dateInput.value = initParts.today;
-            }}
+            if (!dateInput.value) dateInput.value = initParts.today;
             if (!timeInput.value) {{
                 const candidate = initParts.earliestDate > initParts.today ? '20:30' : initParts.minTime;
-                if (candidate < '11:30') timeInput.value = '11:30';
-                else if (candidate > '20:30') timeInput.value = '20:30';
-                else timeInput.value = candidate;
+                timeInput.value = candidate < '11:30' ? '11:30' : (candidate > '20:30' ? '20:30' : candidate);
             }}
-
-            sizeInput.addEventListener('keydown', (e) => {{
-                if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault();
-            }});
+            sizeInput.addEventListener('keydown', (e) => {{ if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault(); }});
             sizeInput.addEventListener('input', () => {{
                 let digits = sizeInput.value.replace(/[^0-9]/g, '');
-                if (digits === '') {{
-                    sizeInput.value = '';
-                    return;
-                }}
+                if (digits === '') {{ sizeInput.value = ''; return; }}
                 let num = parseInt(digits, 10);
-                if (num > 6) num = 6;
-                if (num < 1) num = 1;
-                sizeInput.value = String(num);
+                sizeInput.value = String(Math.min(6, Math.max(1, num)));
             }});
-
             function validatePhone() {{
                 const val = phoneInput.value.trim();
-                if (!val) {{
-                    phoneError.textContent = '';
-                    phoneInput.classList.remove('input-error');
-                    return false;
-                }}
-                if (!phoneRegex.test(val)) {{
-                    phoneError.textContent = 'Please use phone number format (e.g. 012-3456789).';
-                    phoneInput.classList.add('input-error');
-                    return false;
-                }}
-                phoneError.textContent = '';
-                phoneInput.classList.remove('input-error');
-                return true;
+                if (!val) {{ phoneError.textContent = ''; phoneInput.classList.remove('input-error'); return false; }}
+                if (!phoneRegex.test(val)) {{ phoneError.textContent = 'Please use phone number format (e.g. 012-3456789).'; phoneInput.classList.add('input-error'); return false; }}
+                phoneError.textContent = ''; phoneInput.classList.remove('input-error'); return true;
             }}
-
             function validateDate() {{
                 const {{ today }} = getNowParts();
                 dateInput.min = today;
                 const val = dateInput.value;
-                if (!val) {{
-                    dateError.textContent = '';
-                    dateInput.classList.remove('input-error');
-                    return false;
-                }}
-                if (val < today) {{
-                    dateError.textContent = 'Past dates are not allowed. Choose today or later.';
-                    dateInput.classList.add('input-error');
-                    return false;
-                }}
-                dateError.textContent = '';
-                dateInput.classList.remove('input-error');
-                return true;
+                if (!val) {{ dateError.textContent = ''; dateInput.classList.remove('input-error'); return false; }}
+                if (val < today) {{ dateError.textContent = 'Past dates are not allowed. Choose today or later.'; dateInput.classList.add('input-error'); return false; }}
+                dateError.textContent = ''; dateInput.classList.remove('input-error'); return true;
             }}
-
             function validateTime() {{
                 const {{ today, minTime, earliestDate }} = getNowParts();
                 const val = timeInput.value;
-                if (!val) {{
-                    timeError.textContent = '';
-                    timeInput.classList.remove('input-error');
-                    return false;
-                }}
-                if (val < '11:30') {{
-                    timeError.textContent = 'Restaurant opens at 11:30 AM. Please choose 11:30 AM or later.';
-                    timeInput.classList.add('input-error');
-                    return false;
-                }}
-                if (val > '20:30') {{
-                    timeError.textContent = 'Last reservation is at 8:30 PM.';
-                    timeInput.classList.add('input-error');
-                    return false;
-                }}
+                if (!val) {{ timeError.textContent = ''; timeInput.classList.remove('input-error'); return false; }}
+                if (val < '11:30') {{ timeError.textContent = 'Restaurant opens at 11:30 AM. Please choose 11:30 AM or later.'; timeInput.classList.add('input-error'); return false; }}
+                if (val > '20:30') {{ timeError.textContent = 'Last reservation is at 8:30 PM.'; timeInput.classList.add('input-error'); return false; }}
                 if (dateInput.value === today && (earliestDate > today || val < minTime)) {{
                     timeError.textContent = 'Reservations must be at least 1 hour from now so we can prepare your table.';
-                    timeInput.classList.add('input-error');
-                    return false;
+                    timeInput.classList.add('input-error'); return false;
                 }}
-                timeError.textContent = '';
-                timeInput.classList.remove('input-error');
-                return true;
+                timeError.textContent = ''; timeInput.classList.remove('input-error'); return true;
             }}
-
             phoneInput.addEventListener('input', () => {{
                 phoneInput.value = phoneInput.value.replace(/[^0-9-]/g, '');
                 formError.textContent = '';
-                if (phoneRegex.test(phoneInput.value.trim())) {{
-                    phoneError.textContent = '';
-                    phoneInput.classList.remove('input-error');
-                }}
+                if (phoneRegex.test(phoneInput.value.trim())) {{ phoneError.textContent = ''; phoneInput.classList.remove('input-error'); }}
             }});
             phoneInput.addEventListener('blur', validatePhone);
-            dateInput.addEventListener('input', () => {{
-                formError.textContent = '';
-                validateDate();
-                validateTime();
-            }});
-            dateInput.addEventListener('change', () => {{
-                validateDate();
-                validateTime();
-            }});
-            dateInput.addEventListener('blur', () => {{
-                validateDate();
-                validateTime();
-            }});
-            timeInput.addEventListener('input', () => {{
-                formError.textContent = '';
-                validateTime();
-            }});
+            dateInput.addEventListener('input', () => {{ formError.textContent = ''; validateDate(); validateTime(); }});
+            dateInput.addEventListener('change', () => {{ validateDate(); validateTime(); }});
+            dateInput.addEventListener('blur', () => {{ validateDate(); validateTime(); }});
+            timeInput.addEventListener('input', () => {{ formError.textContent = ''; validateTime(); }});
             timeInput.addEventListener('change', validateTime);
             timeInput.addEventListener('blur', validateTime);
             form.addEventListener('submit', (e) => {{
                 formError.textContent = '';
-                const okPhone = validatePhone();
-                const okDate = validateDate();
-                const okTime = validateTime();
-                if (!okPhone) {{
-                    formError.textContent = 'Please fix the phone number before reserving.';
-                    e.preventDefault();
-                    return;
-                }}
-                if (!okDate) {{
-                    formError.textContent = 'Please choose today or a future date.';
-                    e.preventDefault();
-                    return;
-                }}
-                if (!okTime) {{
-                    formError.textContent = 'Please choose a reservation time at least 1 hour from now.';
-                    e.preventDefault();
-                }}
+                if (!validatePhone()) {{ formError.textContent = 'Please fix the phone number before reserving.'; e.preventDefault(); return; }}
+                if (!validateDate()) {{ formError.textContent = 'Please choose today or a future date.'; e.preventDefault(); return; }}
+                if (!validateTime()) {{ formError.textContent = 'Please choose a reservation time at least 1 hour from now.'; e.preventDefault(); }}
             }});
         </script>
     </body>
@@ -814,7 +893,6 @@ def reserve_table(
                 f"No tables are available at <b>{branch_name}</b> for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>.",
                 f"/book/{branch_key}"
             )
-
         table_num = available_table[0]
         cursor.execute('''
             INSERT INTO bookings (branch, customer_name, phone, party_size, booking_date, booking_time, table_number, booking_token)
@@ -832,20 +910,20 @@ def reserve_table(
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Reservation Confirmed — {RESTAURANT_NAME}</title>
         <style>
-            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 30px auto; padding: 15px; background: #f9f9fb; }}
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            {SHARED_NAV_CSS}
             .confirm-card {{ background: white; border: 1px solid #d1e7dd; padding: 24px; border-radius: 14px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }}
             .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }}
             .countdown {{ background: #eef6ff; color: #0056b3; padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
             .details {{ text-align: left; background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; margin-bottom: 12px; }}
-            .map-links {{ display: flex; gap: 8px; margin-bottom: 12px; }}
-            .map-links a {{ flex: 1; text-align: center; padding: 8px 6px; font-size: 12px; font-weight: 600; border-radius: 8px; text-decoration: none; background: #eef6ff; color: #0056b3; }}
             a.btn {{ display: block; margin-top: 14px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
         </style>
     </head>
     <body>
+        {topbar_html("Reservation Confirmed")}
         <div class="confirm-card">
             <div class="badge">✅ Confirmed</div>
-            <h2>Thank you for your reservation, {customer_name}!</h2>
+            <h2>Thank you, {customer_name}!</h2>
             <p style="color:#555;">Your reservation at <b>{RESTAURANT_NAME} ({branch_name})</b> is locked in.</p>
             <div id="live-countdown" class="countdown">⏳ {countdown_text}</div>
             <div class="details">
@@ -855,9 +933,10 @@ def reserve_table(
                 <b>Party Size:</b> {party_size} guests<br>
                 <b>Contact:</b> {clean_phone}
             </div>
-            {map_links_html(branch_key)}
+            {directions_dropdown_html(branch_key)}
             <a href="/" class="btn">View / Manage My Reservation</a>
         </div>
+        {SHARED_NAV_JS}
         {countdown_script(booking_date, booking_time)}
     </body>
     </html>
@@ -1006,7 +1085,7 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
         <div class="top">
             <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
             <div class="nav-links">
-                <a href="/?new=1">Branch Hub</a>
+                <a href="/?new=1">Branches</a>
                 <a href="/admin/logout">Lock</a>
             </div>
         </div>
