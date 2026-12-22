@@ -380,7 +380,7 @@ def time_until_booking(date_str: str, time_str: str) -> str:
             parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
         if minutes > 0 or not parts:
             parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
-        return "In " + ", ".join(parts)
+        return "See you in " + ", ".join(parts)
     except Exception:
         return "Scheduled"
 
@@ -407,7 +407,7 @@ def countdown_script(date_str: str, time_str: str, element_id: str = "live-count
                 if (h > 0 || d > 0) parts.push(`${{h}}h`);
                 parts.push(`${{m}}m`);
                 parts.push(`${{s}}s`);
-                el.textContent = "⏳ Starts in " + parts.join(" ");
+                el.textContent = "⏳ See you in " + parts.join(" ");
             }}
             tick();
             setInterval(tick, 1000);
@@ -638,7 +638,7 @@ def home(request: Request, new: int = 0):
 
     branch_cards = "".join([
         f"""
-        <div class="branch-card" data-name="{b['label'].lower()}" data-lat="{b['lat']}" data-lng="{b['lng']}" data-order="{idx}">
+        <div class="branch-card" data-name="{b['label'].lower()}" data-state="{b['state'].lower()}" data-lat="{b['lat']}" data-lng="{b['lng']}" data-order="{idx}">
             <div class="branch-top">
                 <div>
                     <span class="state-pill">{b['state']}</span>
@@ -688,7 +688,7 @@ def home(request: Request, new: int = 0):
             <select id="sort-select">
                 <option value="closest" selected>Closest to Me</option>
                 <option value="alpha">Alphabetical (A–Z)</option>
-                <option value="default">Default (By State)</option>
+                <option value="state">By State</option>
             </select>
         </div>
         <p id="sort-status"></p>
@@ -711,10 +711,10 @@ def home(request: Request, new: int = 0):
             }}
             function applySort(mode) {{
                 const cards = Array.from(listEl.querySelectorAll('.branch-card'));
-                if (mode === 'default') {{
+                if (mode === 'state') {{
                     statusEl.textContent = '';
                     cards.forEach((c) => {{ const d = c.querySelector('.dist-label'); if (d) d.style.display = 'none'; }});
-                    cards.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
+                    cards.sort((a, b) => a.dataset.state.localeCompare(b.dataset.state) || Number(a.dataset.order) - Number(b.dataset.order));
                     cards.forEach((c) => listEl.appendChild(c));
                 }} else if (mode === 'alpha') {{
                     statusEl.textContent = '';
@@ -736,7 +736,7 @@ def home(request: Request, new: int = 0):
                             cards.forEach((c) => listEl.appendChild(c));
                             statusEl.textContent = 'Sorted by closest branch (approximate distance).';
                         }},
-                        () => {{ statusEl.textContent = 'Location permission denied. Showing default order.'; }}
+                        () => {{ statusEl.textContent = 'Location permission denied. Showing order by state.'; }}
                     );
                 }}
             }}
