@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from datetime import datetime, time, timedelta
 import hashlib
@@ -11,6 +11,14 @@ import sqlite3
 app = FastAPI(title="Restaurant Booking System")
 DB_NAME = "restaurant.db"
 RESTAURANT_NAME = "Jogja Ayam Gepuk"
+BRANCHES = [
+    ("kajang", "Kajang"),
+    ("bangi", "Bangi"),
+    ("klcc", "KLCC"),
+]
+BRANCH_LABELS = dict(BRANCHES)
+DEFAULT_BRANCH = BRANCHES[0][0]
+
 ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars or here
 COOKIE_SECRET = os.getenv("COOKIE_SECRET", "change-this-secret-key")
 ADMIN_COOKIE_NAME = "admin_session"
@@ -19,22 +27,25 @@ OPEN_TIME = time(11, 30)
 LAST_BOOKING_TIME = time(20, 30)
 MIN_LEAD_MINUTES = 60
 
-# 1. Setup Database & Default Tables
+# 1. Setup Database & Default Tables per Branch
 def init_db():
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS tables (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            table_number INTEGER UNIQUE NOT NULL,
-            capacity INTEGER NOT NULL
+            branch TEXT NOT NULL DEFAULT 'kajang',
+            table_number INTEGER NOT NULL,
+            capacity INTEGER NOT NULL,
+            UNIQUE(branch, table_number)
         )
     ''')
-    
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS bookings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            branch TEXT NOT NULL DEFAULT 'kajang',
             customer_name TEXT NOT NULL,
             phone TEXT NOT NULL,
             party_size INTEGER NOT NULL,
@@ -45,22 +56,36 @@ def init_db():
         )
     ''')
 
-    cols = [row[1] for row in cursor.execute("PRAGMA table_info(bookings)").fetchall()]
-    if "booking_token" not in cols:
+    table_cols = [row[1] for row in cursor.execute("PRAGMA table_info(tables)").fetchall()]
+    if "branch" not in table_cols:
+        cursor.execute("ALTER TABLE tables ADD COLUMN branch TEXT NOT NULL DEFAULT 'kajang'")
+
+    booking_cols = [row[1] for row in cursor.execute("PRAGMA table_info(bookings)").fetchall()]
+    if "branch" not in booking_cols:
+        cursor.execute("ALTER TABLE bookings ADD COLUMN branch TEXT NOT NULL DEFAULT 'kajang'")
+    if "booking_token" not in booking_cols:
         cursor.execute("ALTER TABLE bookings ADD COLUMN booking_token TEXT")
-    
-    cursor.execute("SELECT COUNT(*) FROM tables")
-    if cursor.fetchone()[0] == 0:
-        sample_tables = [(1, 2), (2, 2), (3, 4), (4, 4), (5, 6)]
-        cursor.executemany(
-            "INSERT INTO tables (table_number, capacity) VALUES (?, ?)", 
-            sample_tables
-        )
-        
+
+    sample_tables = [(1, 2), (2, 2), (3, 4), (4, 4), (5, 6)]
+    for branch_key, _ in BRANCHES:
+        existing_count = cursor.execute(
+            "SELECT COUNT(*) FROM tables WHERE branch = ?",
+            (branch_key,)
+        ).fetchone()[0]
+        if existing_count == 0:
+            cursor.executemany(
+                "INSERT OR IGNORE INTO tables (branch, table_number, capacity) VALUES (?, ?, ?)",
+                [(branch_key, num, cap) for num, cap in sample_tables]
+            )
+
     conn.commit()
     conn.close()
 
 init_db()
+
+def normalize_branch(branch: str) -> str:
+    cleaned = (branch or "").strip().lower()
+    return cleaned if cleaned in BRANCH_LABELS else DEFAULT_BRANCH
 
 def make_session_token(pin: str) -> str:
     return hmac.new(COOKIE_SECRET.encode(), pin.encode(), hashlib.sha256).hexdigest()
@@ -91,14 +116,14 @@ def time_until_booking(date_str: str, time_str: str) -> str:
         now = datetime.now()
         diff = booking_dt - now
         total_seconds = int(diff.total_seconds())
-        
+
         if total_seconds <= 0:
             return "See you at the restaurant!"
-        
+
         days = total_seconds // 86400
         hours = (total_seconds % 86400) // 3600
         minutes = (total_seconds % 3600) // 60
-        
+
         parts = []
         if days > 0:
             parts.append(f"{days} day{'s' if days != 1 else ''}")
@@ -106,7 +131,7 @@ def time_until_booking(date_str: str, time_str: str) -> str:
             parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
         if minutes > 0 or not parts:
             parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
-            
+
         return "In " + ", ".join(parts)
     except Exception:
         return "Scheduled"
@@ -211,6 +236,7 @@ def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
     """)
 
 def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
+    branch_name = BRANCH_LABELS.get(booking["branch"], booking["branch"].title())
     countdown_text = time_until_booking(booking["booking_date"], booking["booking_time"])
     notice_html = f'<div class="notice">{notice}</div>' if notice else ""
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -245,7 +271,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
     <body>
         <div class="header">
             <h1>{RESTAURANT_NAME}</h1>
-            <p>Your Active Reservation</p>
+            <p>{branch_name} Branch · Your Active Reservation</p>
         </div>
         <div class="card">
             <div class="badge">✅ Reserved</div>
@@ -253,6 +279,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             {notice_html}
             <div id="live-countdown" class="countdown">⏳ {countdown_text}</div>
             <div class="details">
+                <b>Branch:</b> {branch_name}<br>
                 <b>Date:</b> {booking['booking_date']}<br>
                 <b>Time:</b> {format_12h(booking['booking_time'])}<br>
                 <b>Party Size:</b> {booking['party_size']} guests<br>
@@ -389,11 +416,21 @@ def login_page(error: bool = False) -> HTMLResponse:
 
 # 2. Public Customer Page (shows active booking if cookie exists, unless ?new=1)
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, new: int = 0):
+def home(request: Request, new: int = 0, branch: str = ""):
     if not new:
         existing = get_customer_booking(request)
         if existing:
             return manage_booking_page(existing)
+
+    selected_branch = normalize_branch(branch) if branch else DEFAULT_BRANCH
+    branch_buttons = "".join([
+        f"""
+        <button type="button" class="branch-btn {'active' if key == selected_branch else ''}" data-branch="{key}" onclick="selectBranch('{key}')">
+            📍 {label}
+        </button>
+        """
+        for key, label in BRANCHES
+    ])
 
     return HTMLResponse(f"""
     <!DOCTYPE html>
@@ -403,16 +440,21 @@ def home(request: Request, new: int = 0):
         <title>{RESTAURANT_NAME} — Table Booking</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
-            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 20px; }}
+            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 16px; }}
             .header h1 {{ margin: 0; font-size: 24px; }}
             .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            .branch-box {{ background: white; padding: 14px; border-radius: 12px; border: 1px solid #e5e5ea; margin-bottom: 16px; }}
+            .branch-title {{ font-size: 13px; font-weight: 700; color: #333; margin: 0 0 10px; }}
+            .branch-grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }}
+            .branch-btn {{ width: 100%; padding: 11px 8px; margin: 0; border-radius: 10px; border: 1px solid #d1d1d6; background: #f9f9fb; color: #1c1c1e; font-size: 14px; font-weight: 600; cursor: pointer; }}
+            .branch-btn.active {{ background: #1c1c1e; color: white; border-color: #1c1c1e; }}
             .form-box {{ background: white; padding: 18px; border-radius: 12px; border: 1px solid #e5e5ea; }}
             label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
-            input, button {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
+            input, button[type="submit"] {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
             .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
             .input-error {{ border-color: #d93025; }}
-            button {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
+            button[type="submit"] {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
             .staff-link {{ text-align: center; margin-top: 24px; font-size: 13px; }}
             .staff-link a {{ color: #8e8e93; text-decoration: none; }}
         </style>
@@ -423,28 +465,37 @@ def home(request: Request, new: int = 0):
             <p>Online Table Reservation</p>
         </div>
 
+        <div class="branch-box">
+            <p class="branch-title">Tap a Branch to Reserve</p>
+            <div class="branch-grid">
+                {branch_buttons}
+            </div>
+        </div>
+
         <div class="form-box">
-            <h3 style="margin-top:0;">🍽️ Reserve a Table</h3>
+            <h3 id="form-heading" style="margin-top:0;">🍽️ Reserve at {BRANCH_LABELS[selected_branch]}</h3>
             <form id="booking-form" action="/reserve" method="post">
+                <input id="branch-input" type="hidden" name="branch" value="{selected_branch}">
+
                 <label>Full Name</label>
                 <input name="customer_name" placeholder="e.g. Ali bin Ahmad" required>
-                
+
                 <label>Phone Number</label>
                 <input id="phone" name="phone" type="tel" inputmode="tel" maxlength="12" pattern="(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})" title="Enter a valid Malaysian mobile number (e.g. 012-3456789 or 011-23456789)" placeholder="e.g. 012-3456789" required>
                 <p id="phone-error" class="field-error"></p>
-                
+
                 <label>Party Size (1–6 guests)</label>
                 <input id="party_size" name="party_size" type="number" inputmode="numeric" pattern="[1-6]" min="1" max="6" step="1" value="1" required>
-                
+
                 <label>Reservation Date</label>
                 <input id="booking_date" name="booking_date" type="date" required>
                 <p id="date-error" class="field-error"></p>
-                
+
                 <label>Reservation Time</label>
                 <input id="booking_time" name="booking_time" type="time" min="11:30" max="20:30" title="Reservations are available from 11:30 AM to 8:30 PM" required>
                 <p id="time-error" class="field-error"></p>
                 <p id="form-error" class="field-error"></p>
-                
+
                 <button type="submit">Reserve a Table</button>
             </form>
         </div>
@@ -454,6 +505,20 @@ def home(request: Request, new: int = 0):
         </div>
 
         <script>
+            const branchLabels = {{
+                {", ".join(f'"{k}": "{v}"' for k, v in BRANCHES)}
+            }};
+            const branchInput = document.getElementById('branch-input');
+            const formHeading = document.getElementById('form-heading');
+
+            function selectBranch(key) {{
+                branchInput.value = key;
+                formHeading.textContent = `🍽️ Reserve at ${{branchLabels[key] || key}}`;
+                document.querySelectorAll('.branch-btn').forEach((btn) => {{
+                    btn.classList.toggle('active', btn.dataset.branch === key);
+                }});
+            }}
+
             const pad = (n) => String(n).padStart(2, '0');
             const form = document.getElementById('booking-form');
             const dateInput = document.getElementById('booking_date');
@@ -625,12 +690,16 @@ def reserve_get():
 # 3. Customer Confirmation / Thank You Page
 @app.post("/reserve", response_class=HTMLResponse)
 def reserve_table(
+    branch: str = Form(default=DEFAULT_BRANCH),
     customer_name: str = Form(...),
     phone: str = Form(...),
     party_size: int = Form(...),
     booking_date: str = Form(...),
     booking_time: str = Form(...)
 ):
+    branch_key = normalize_branch(branch)
+    branch_name = BRANCH_LABELS[branch_key]
+
     if not is_not_past_date(booking_date):
         return error_card("❌ Invalid Date", "Reservations can only be made for <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
@@ -649,30 +718,30 @@ def reserve_table(
     try:
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT table_number FROM tables 
-            WHERE capacity >= ? 
+            SELECT table_number FROM tables
+            WHERE branch = ? AND capacity >= ?
             AND table_number NOT IN (
-                SELECT table_number FROM bookings 
-                WHERE booking_date = ? AND booking_time = ?
+                SELECT table_number FROM bookings
+                WHERE branch = ? AND booking_date = ? AND booking_time = ?
             )
             ORDER BY capacity ASC LIMIT 1
-        ''', (party_size, booking_date, booking_time))
+        ''', (branch_key, party_size, branch_key, booking_date, booking_time))
         available_table = cursor.fetchone()
         if not available_table:
             return error_card(
                 f"❌ Sorry, {customer_name}",
-                f"No tables are available for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
+                f"No tables are available at <b>{branch_name}</b> for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
             )
-        
+
         table_num = available_table[0]
         cursor.execute('''
-            INSERT INTO bookings (customer_name, phone, party_size, booking_date, booking_time, table_number, booking_token)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        ''', (customer_name, clean_phone, party_size, booking_date, booking_time, table_num, booking_token))
+            INSERT INTO bookings (branch, customer_name, phone, party_size, booking_date, booking_time, table_number, booking_token)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (branch_key, customer_name, clean_phone, party_size, booking_date, booking_time, table_num, booking_token))
         conn.commit()
     finally:
         conn.close()
-    
+
     countdown_text = time_until_booking(booking_date, booking_time)
     response = HTMLResponse(f"""
     <!DOCTYPE html>
@@ -693,9 +762,10 @@ def reserve_table(
         <div class="confirm-card">
             <div class="badge">✅ Confirmed</div>
             <h2>Thank you for your reservation, {customer_name}!</h2>
-            <p style="color:#555;">Your reservation at <b>{RESTAURANT_NAME}</b> is locked in.</p>
+            <p style="color:#555;">Your reservation at <b>{RESTAURANT_NAME} ({branch_name})</b> is locked in.</p>
             <div id="live-countdown" class="countdown">⏳ {countdown_text}</div>
             <div class="details">
+                <b>Branch:</b> {branch_name}<br>
                 <b>Date:</b> {booking_date}<br>
                 <b>Time:</b> {format_12h(booking_time)}<br>
                 <b>Party Size:</b> {party_size} guests<br>
@@ -733,24 +803,25 @@ def edit_booking(
     if not is_valid_lead_time(booking_date, booking_time):
         return error_card("❌ Too Soon", "Reservations must be at least <b>1 hour from now</b> so we can prepare your table.")
 
+    branch_key = normalize_branch(booking["branch"])
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute('''
             SELECT table_number FROM tables
-            WHERE capacity >= ?
+            WHERE branch = ? AND capacity >= ?
             AND table_number NOT IN (
                 SELECT table_number FROM bookings
-                WHERE booking_date = ? AND booking_time = ? AND id != ?
+                WHERE branch = ? AND booking_date = ? AND booking_time = ? AND id != ?
             )
             ORDER BY capacity ASC LIMIT 1
-        ''', (booking["party_size"], booking_date, booking_time, booking["id"]))
+        ''', (branch_key, booking["party_size"], branch_key, booking_date, booking_time, booking["id"]))
         available_table = cursor.fetchone()
         if not available_table:
             return error_card(
                 "❌ Time Unavailable",
-                f"No tables are available for <b>{booking['party_size']} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
+                f"No tables are available at <b>{BRANCH_LABELS.get(branch_key, branch_key.title())}</b> for <b>{booking['party_size']} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>."
             )
         new_table = available_table[0]
         cursor.execute('''
@@ -781,23 +852,42 @@ def cancel_booking(request: Request):
 
 # 4. Private Owner / Staff Page (/admin)
 @app.get("/admin", response_class=HTMLResponse)
-def admin_panel(request: Request):
+def admin_panel(request: Request, branch: str = Query(default="all")):
     if not is_admin_authenticated(request):
         return login_page(error=False)
+
+    branch_filter = branch.strip().lower()
+    if branch_filter not in ("all", *BRANCH_LABELS.keys()):
+        branch_filter = "all"
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
         conn.row_factory = sqlite3.Row
-        bookings = conn.execute("SELECT * FROM bookings ORDER BY booking_date, booking_time").fetchall()
+        if branch_filter == "all":
+            bookings = conn.execute(
+                "SELECT * FROM bookings ORDER BY booking_date, booking_time, branch"
+            ).fetchall()
+        else:
+            bookings = conn.execute(
+                "SELECT * FROM bookings WHERE branch = ? ORDER BY booking_date, booking_time",
+                (branch_filter,)
+            ).fetchall()
     finally:
         conn.close()
 
-    total_guests = sum(b['party_size'] for b in bookings)
+    total_guests = sum(b["party_size"] for b in bookings)
+    filter_links = [
+        f'<a class="chip {\'active\' if branch_filter == \'all\' else \'\'}" href="/admin?branch=all">All</a>'
+    ] + [
+        f'<a class="chip {\'active\' if branch_filter == k else \'\'}" href="/admin?branch={k}">{v}</a>'
+        for k, v in BRANCHES
+    ]
+
     cards = "".join([
         f"""
         <div class="card">
             <b>{b['customer_name']}</b> ({b['party_size']} pax)
-            <span class="tag">Table #{b['table_number']}</span><br>
+            <span class="tag">{BRANCH_LABELS.get(b['branch'], b['branch'].title())} · Table #{b['table_number']}</span><br>
             📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
             📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
             <form method="post" action="/admin/delete" style="margin-top:8px;">
@@ -816,8 +906,11 @@ def admin_panel(request: Request):
         <title>Owner Dashboard — {RESTAURANT_NAME}</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
-            .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 10px; }}
+            .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; }}
             .nav-links {{ display: flex; gap: 12px; font-size: 14px; }}
+            .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }}
+            .chip {{ padding: 6px 12px; border-radius: 999px; background: white; border: 1px solid #d1d1d6; color: #1c1c1e; text-decoration: none; font-size: 13px; font-weight: 600; }}
+            .chip.active {{ background: #1c1c1e; color: white; border-color: #1c1c1e; }}
             .card {{ background: white; border: 1px solid #ddd; padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
             .tag {{ background: #eef6ff; color: #0056b3; padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
             .del-btn {{ background: #ff3b30; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
@@ -831,6 +924,7 @@ def admin_panel(request: Request):
                 <a href="/admin/logout">Lock</a>
             </div>
         </div>
+        <div class="filters">{"".join(filter_links)}</div>
         {cards}
     </body>
     </html>
