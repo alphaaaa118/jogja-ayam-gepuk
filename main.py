@@ -365,7 +365,7 @@ def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "
             <div class="theme-row">
                 <label for="theme-select">Appearance</label>
                 <select id="theme-select">
-                    <option value="brand">Brand (Black / Red / Orange)</option>
+                    <option value="brand">Default</option>
                     <option value="system">Follow Device</option>
                     <option value="light">Light Mode</option>
                     <option value="dark">Dark Mode</option>
@@ -574,7 +574,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
                 <p id="edit-time-error" class="field-error"></p>
                 <button type="submit" class="save-btn">Save Date / Time Changes</button>
             </form>
-            <form method="post" action="/booking/cancel">
+            <form method="post" action="/booking/cancel" onsubmit="return confirm('Are you sure you want to cancel your reservation? This cannot be undone.');">
                 <button type="submit" class="cancel-btn">Cancel Reservation</button>
             </form>
         </div>
