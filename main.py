@@ -1,13 +1,18 @@
-from fastapi import FastAPI, Form, Query
+from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from datetime import datetime, time
+import hashlib
+import hmac
+import os
 import re
 import sqlite3
 
 app = FastAPI(title="Restaurant Booking System")
 DB_NAME = "restaurant.db"
 RESTAURANT_NAME = "Jogja Ayam Gepuk"
-ADMIN_PIN = "1234"                        # <-- Change your private staff PIN here!
+ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars or here
+COOKIE_SECRET = os.getenv("COOKIE_SECRET", "change-this-secret-key")
+COOKIE_NAME = "admin_session"
 OPEN_TIME = time(11, 30)
 LAST_BOOKING_TIME = time(20, 30)
 
@@ -48,6 +53,14 @@ def init_db():
     conn.close()
 
 init_db()
+
+def make_session_token(pin: str) -> str:
+    return hmac.new(COOKIE_SECRET.encode(), pin.encode(), hashlib.sha256).hexdigest()
+
+def is_authenticated(request: Request) -> bool:
+    token = request.cookies.get(COOKIE_NAME, "")
+    expected = make_session_token(ADMIN_PIN)
+    return bool(token) and hmac.compare_digest(token, expected)
 
 # Helper: Calculate how long from now until the reservation
 def time_until_booking(date_str: str, time_str: str) -> str:
@@ -99,6 +112,36 @@ def is_within_hours(time_str: str) -> bool:
         return OPEN_TIME <= parsed <= LAST_BOOKING_TIME
     except ValueError:
         return False
+
+def login_page(error: bool = False) -> HTMLResponse:
+    error_msg = "<p style='color:red;'>❌ Incorrect PIN</p>" if error else ""
+    return HTMLResponse(f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Staff Login — {RESTAURANT_NAME}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 400px; margin: 60px auto; padding: 20px; text-align: center; background: #f9f9fb; }}
+            .box {{ background: white; padding: 24px; border-radius: 12px; border: 1px solid #ddd; }}
+            input, button {{ width: 100%; padding: 12px; margin: 8px 0; box-sizing: border-box; font-size: 18px; border-radius: 8px; border: 1px solid #ccc; text-align: center; }}
+            button {{ background: #1c1c1e; color: white; border: none; font-weight: bold; cursor: pointer; }}
+        </style>
+    </head>
+    <body>
+        <div class="box">
+            <h2>🔒 Owner Dashboard</h2>
+            <p>Enter your staff PIN to view all bookings.</p>
+            {error_msg}
+            <form method="post" action="/admin" autocomplete="off">
+                <input type="password" name="pin" placeholder="PIN" required>
+                <button type="submit">Unlock Bookings</button>
+            </form>
+            <a href="/">← Back to Public Booking Page</a>
+        </div>
+    </body>
+    </html>
+    """)
 
 # 2. Public Customer Page (NO bookings list shown here)
 @app.get("/", response_class=HTMLResponse)
@@ -266,7 +309,6 @@ def home():
     </html>
     """
 
-# Safe GET fallbacks so Back/Refresh on form action URLs redirects cleanly instead of 405
 @app.get("/reserve")
 def reserve_get():
     return RedirectResponse(url="/", status_code=303)
@@ -414,127 +456,4 @@ def reserve_table(
             .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }}
             .countdown {{ background: #eef6ff; color: #0056b3; padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
             .details {{ text-align: left; background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; }}
-            a.btn {{ display: block; margin-top: 20px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
-        </style>
-    </head>
-    <body>
-        <div class="confirm-card">
-            <div class="badge">✅ Confirmed</div>
-            <h2>Thank you for your reservation, {customer_name}!</h2>
-            <p style="color:#555;">Your table at <b>{RESTAURANT_NAME}</b> is locked in.</p>
-            
-            <div class="countdown">
-                ⏳ {countdown_text}
-            </div>
-            
-            <div class="details">
-                <b>Assigned Table:</b> Table #{table_num}<br>
-                <b>Date:</b> {booking_date}<br>
-                <b>Time:</b> {format_12h(booking_time)}<br>
-                <b>Party Size:</b> {party_size} guests<br>
-                <b>Contact:</b> {clean_phone}
-            </div>
-            
-            <a href="/" class="btn">← Make Another Booking</a>
-        </div>
-    </body>
-    </html>
-    """
-
-# 4. Private Owner / Staff Page (/admin)
-@app.get("/admin", response_class=HTMLResponse)
-def admin_panel(pin: str = Query(default="")):
-    if pin != ADMIN_PIN:
-        error_msg = "<p style='color:red;'>❌ Incorrect PIN</p>" if pin else ""
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Staff Login — {RESTAURANT_NAME}</title>
-            <style>
-                body {{ font-family: -apple-system, sans-serif; max-width: 400px; margin: 60px auto; padding: 20px; text-align: center; background: #f9f9fb; }}
-                .box {{ background: white; padding: 24px; border-radius: 12px; border: 1px solid #ddd; }}
-                input, button {{ width: 100%; padding: 12px; margin: 8px 0; box-sizing: border-box; font-size: 18px; border-radius: 8px; border: 1px solid #ccc; text-align: center; }}
-                button {{ background: #1c1c1e; color: white; border: none; font-weight: bold; }}
-            </style>
-        </head>
-        <body>
-            <div class="box">
-                <h2>🔒 Owner Dashboard</h2>
-                <p>Enter your staff PIN to view all bookings.</p>
-                {error_msg}
-                <form method="get" action="/admin">
-                    <input type="password" name="pin" placeholder="PIN" required>
-                    <button type="submit">Unlock Bookings</button>
-                </form>
-                <a href="/">← Back to Public Booking Page</a>
-            </div>
-        </body>
-        </html>
-        """
-    conn = sqlite3.connect(DB_NAME, timeout=10)
-    try:
-        conn.row_factory = sqlite3.Row
-        bookings = conn.execute("SELECT * FROM bookings ORDER BY booking_date, booking_time").fetchall()
-    finally:
-        conn.close()
-    total_guests = sum(b['party_size'] for b in bookings)
-    cards = "".join([
-        f"""
-        <div class="card">
-            <b>{b['customer_name']}</b> ({b['party_size']} pax)
-            <span class="tag">Table #{b['table_number']}</span><br>
-            📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
-            📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
-            <form method="post" action="/admin/delete" style="margin-top:8px;">
-                <input type="hidden" name="booking_id" value="{b['id']}">
-                <input type="hidden" name="pin" value="{pin}">
-                <button type="submit" class="del-btn">Cancel / Clear Table</button>
-            </form>
-        </div>
-        """ for b in bookings
-    ]) or "<p>No active bookings right now.</p>"
-    return f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Owner Dashboard — {RESTAURANT_NAME}</title>
-        <style>
-            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
-            .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }}
-            .card {{ background: white; border: 1px solid #ddd; padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
-            .tag {{ background: #eef6ff; color: #0056b3; padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
-            .del-btn {{ background: #ff3b30; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
-        </style>
-    </head>
-    <body>
-        <div class="top">
-            <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
-            <a href="/">Public Page →</a>
-        </div>
-        {cards}
-    </body>
-    </html>
-    """
-
-# Safe GET fallback so Back/Refresh on /admin/delete returns to login without 405
-@app.get("/admin/delete")
-def delete_booking_get():
-    return RedirectResponse(url="/admin", status_code=303)
-
-# 5. Cancel / Clear Booking from Admin Panel
-@app.post("/admin/delete")
-def delete_booking(booking_id: int = Form(...), pin: str = Form(...)):
-    if pin != ADMIN_PIN:
-        return RedirectResponse(url="/admin", status_code=303)
-
-    conn = sqlite3.connect(DB_NAME, timeout=10)
-    try:
-        conn.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
-        conn.commit()
-    finally:
-        conn.close()
-
-    return RedirectResponse(url=f"/admin?pin={pin}", status_code=303)
+            a.btn {{ display: block; margin-top: 20px; padding: 12px
