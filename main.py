@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 import hashlib
 import hmac
 import os
@@ -17,6 +17,7 @@ ADMIN_COOKIE_NAME = "admin_session"
 CUSTOMER_COOKIE_NAME = "customer_booking"
 OPEN_TIME = time(11, 30)
 LAST_BOOKING_TIME = time(20, 30)
+MIN_LEAD_MINUTES = 60
 
 # 1. Setup Database & Default Tables
 def init_db():
@@ -91,7 +92,7 @@ def time_until_booking(date_str: str, time_str: str) -> str:
         diff = booking_dt - now
         total_seconds = int(diff.total_seconds())
         
-        if total_seconds < 0:
+        if total_seconds <= 0:
             return "See you at the restaurant!"
         
         days = total_seconds // 86400
@@ -109,6 +110,37 @@ def time_until_booking(date_str: str, time_str: str) -> str:
         return "In " + ", ".join(parts)
     except Exception:
         return "Scheduled"
+
+def countdown_script(date_str: str, time_str: str, element_id: str = "live-countdown") -> str:
+    return f"""
+    <script>
+        (function() {{
+            const target = new Date("{date_str}T{time_str}:00").getTime();
+            const el = document.getElementById("{element_id}");
+            if (!el || Number.isNaN(target)) return;
+            function tick() {{
+                const diff = target - Date.now();
+                if (diff <= 0) {{
+                    el.textContent = "⏳ See you at the restaurant!";
+                    return;
+                }}
+                const totalSec = Math.floor(diff / 1000);
+                const d = Math.floor(totalSec / 86400);
+                const h = Math.floor((totalSec % 86400) / 3600);
+                const m = Math.floor((totalSec % 3600) / 60);
+                const s = totalSec % 60;
+                const parts = [];
+                if (d > 0) parts.push(`${{d}}d`);
+                if (h > 0 || d > 0) parts.push(`${{h}}h`);
+                parts.push(`${{m}}m`);
+                parts.push(`${{s}}s`);
+                el.textContent = "⏳ Starts in " + parts.join(" ");
+            }}
+            tick();
+            setInterval(tick, 1000);
+        }})();
+    </script>
+    """
 
 def format_12h(time_str: str) -> str:
     try:
@@ -141,11 +173,17 @@ def is_not_past_date(date_str: str) -> bool:
     except ValueError:
         return False
 
-def is_not_past_datetime(date_str: str, time_str: str) -> bool:
+def is_valid_lead_time(date_str: str, time_str: str) -> bool:
     try:
+        parsed_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        now = datetime.now()
+        if parsed_date > now.date():
+            return True
+        if parsed_date < now.date():
+            return False
         booking_dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
-        now = datetime.now().replace(second=0, microsecond=0)
-        return booking_dt >= now
+        earliest_dt = now + timedelta(minutes=MIN_LEAD_MINUTES)
+        return booking_dt >= earliest_dt
     except ValueError:
         return False
 
@@ -213,9 +251,8 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             <div class="badge">✅ Reserved</div>
             <h3 style="margin:4px 0 8px;">{booking['customer_name']}</h3>
             {notice_html}
-            <div class="countdown">⏳ {countdown_text}</div>
+            <div id="live-countdown" class="countdown">⏳ {countdown_text}</div>
             <div class="details">
-                <b>Assigned Table:</b> Table #{booking['table_number']}<br>
                 <b>Date:</b> {booking['booking_date']}<br>
                 <b>Time:</b> {format_12h(booking['booking_time'])}<br>
                 <b>Party Size:</b> {booking['party_size']} guests<br>
@@ -238,19 +275,26 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             <a href="/?new=1">Book Another Table</a>
             <a href="/admin">🔒 Staff Login</a>
         </div>
+        {countdown_script(booking['booking_date'], booking['booking_time'])}
         <script>
-            const now = new Date();
             const pad = (n) => String(n).padStart(2, '0');
-            const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
-            const curTime = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
             const editForm = document.getElementById('edit-form');
             const editDate = document.getElementById('edit_date');
             const editTime = document.getElementById('edit_time');
             const editDateError = document.getElementById('edit-date-error');
             const editTimeError = document.getElementById('edit-time-error');
-            editDate.min = today;
+
+            function getNowParts() {{
+                const now = new Date();
+                const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+                const earliest = new Date(now.getTime() + 60 * 60 * 1000);
+                const minTime = `${{pad(earliest.getHours())}}:${{pad(earliest.getMinutes())}}`;
+                return {{ today, minTime, earliestDate: `${{earliest.getFullYear()}}-${{pad(earliest.getMonth() + 1)}}-${{pad(earliest.getDate())}}` }};
+            }}
 
             function validateEditDate() {{
+                const {{ today }} = getNowParts();
+                editDate.min = today;
                 const val = editDate.value;
                 if (!val) {{
                     editDateError.textContent = '';
@@ -268,6 +312,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             }}
 
             function validateEditTime() {{
+                const {{ today, minTime, earliestDate }} = getNowParts();
                 const val = editTime.value;
                 if (!val) {{
                     editTimeError.textContent = '';
@@ -284,8 +329,8 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
                     editTime.classList.add('input-error');
                     return false;
                 }}
-                if (editDate.value === today && val < curTime) {{
-                    editTimeError.textContent = 'That time has already passed. Choose a current or upcoming time.';
+                if (editDate.value === today && (earliestDate > today || val < minTime)) {{
+                    editTimeError.textContent = 'Reservations must be at least 1 hour from now so we can prepare your table.';
                     editTime.classList.add('input-error');
                     return false;
                 }}
@@ -409,10 +454,7 @@ def home(request: Request, new: int = 0):
         </div>
 
         <script>
-            const now = new Date();
             const pad = (n) => String(n).padStart(2, '0');
-            const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
-            const curTime = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
             const form = document.getElementById('booking-form');
             const dateInput = document.getElementById('booking_date');
             const timeInput = document.getElementById('booking_time');
@@ -423,15 +465,27 @@ def home(request: Request, new: int = 0):
             const timeError = document.getElementById('time-error');
             const formError = document.getElementById('form-error');
             const phoneRegex = /^(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})$/;
-            dateInput.min = today;
+
+            function getNowParts() {{
+                const now = new Date();
+                const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+                const earliest = new Date(now.getTime() + 60 * 60 * 1000);
+                const minTime = `${{pad(earliest.getHours())}}:${{pad(earliest.getMinutes())}}`;
+                return {{ today, minTime, earliestDate: `${{earliest.getFullYear()}}-${{pad(earliest.getMonth() + 1)}}-${{pad(earliest.getDate())}}` }};
+            }}
+
+            const initParts = getNowParts();
+            dateInput.min = initParts.today;
             if (!dateInput.value) {{
-                dateInput.value = today;
+                dateInput.value = initParts.today;
             }}
             if (!timeInput.value) {{
-                if (curTime < '11:30') timeInput.value = '11:30';
-                else if (curTime > '20:30') timeInput.value = '20:30';
-                else timeInput.value = curTime;
+                const candidate = initParts.earliestDate > initParts.today ? '20:30' : initParts.minTime;
+                if (candidate < '11:30') timeInput.value = '11:30';
+                else if (candidate > '20:30') timeInput.value = '20:30';
+                else timeInput.value = candidate;
             }}
+
             sizeInput.addEventListener('keydown', (e) => {{
                 if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault();
             }});
@@ -446,6 +500,7 @@ def home(request: Request, new: int = 0):
                 if (num < 1) num = 1;
                 sizeInput.value = String(num);
             }});
+
             function validatePhone() {{
                 const val = phoneInput.value.trim();
                 if (!val) {{
@@ -462,7 +517,10 @@ def home(request: Request, new: int = 0):
                 phoneInput.classList.remove('input-error');
                 return true;
             }}
+
             function validateDate() {{
+                const {{ today }} = getNowParts();
+                dateInput.min = today;
                 const val = dateInput.value;
                 if (!val) {{
                     dateError.textContent = '';
@@ -478,7 +536,9 @@ def home(request: Request, new: int = 0):
                 dateInput.classList.remove('input-error');
                 return true;
             }}
+
             function validateTime() {{
+                const {{ today, minTime, earliestDate }} = getNowParts();
                 const val = timeInput.value;
                 if (!val) {{
                     timeError.textContent = '';
@@ -495,8 +555,8 @@ def home(request: Request, new: int = 0):
                     timeInput.classList.add('input-error');
                     return false;
                 }}
-                if (dateInput.value === today && val < curTime) {{
-                    timeError.textContent = 'That time has already passed. Choose a current or upcoming time.';
+                if (dateInput.value === today && (earliestDate > today || val < minTime)) {{
+                    timeError.textContent = 'Reservations must be at least 1 hour from now so we can prepare your table.';
                     timeInput.classList.add('input-error');
                     return false;
                 }}
@@ -504,6 +564,7 @@ def home(request: Request, new: int = 0):
                 timeInput.classList.remove('input-error');
                 return true;
             }}
+
             phoneInput.addEventListener('input', () => {{
                 phoneInput.value = phoneInput.value.replace(/[^0-9-]/g, '');
                 formError.textContent = '';
@@ -548,7 +609,7 @@ def home(request: Request, new: int = 0):
                     return;
                 }}
                 if (!okTime) {{
-                    formError.textContent = 'Please choose a valid upcoming reservation time.';
+                    formError.textContent = 'Please choose a reservation time at least 1 hour from now.';
                     e.preventDefault();
                 }}
             }});
@@ -574,8 +635,8 @@ def reserve_table(
         return error_card("❌ Invalid Date", "Reservations can only be made for <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
         return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
-    if not is_not_past_datetime(booking_date, booking_time):
-        return error_card("❌ Past Time", "That time has already passed. Please choose a <b>current or upcoming time</b>.")
+    if not is_valid_lead_time(booking_date, booking_time):
+        return error_card("❌ Too Soon", "Reservations must be at least <b>1 hour from now</b> so we can prepare your table.")
     if party_size < 1 or party_size > 6:
         return error_card("❌ Invalid Party Size", "Reservations are only available for <b>1 to 6 guests</b>.")
     if not is_valid_phone(phone):
@@ -632,10 +693,9 @@ def reserve_table(
         <div class="confirm-card">
             <div class="badge">✅ Confirmed</div>
             <h2>Thank you for your reservation, {customer_name}!</h2>
-            <p style="color:#555;">Your table at <b>{RESTAURANT_NAME}</b> is locked in.</p>
-            <div class="countdown">⏳ {countdown_text}</div>
+            <p style="color:#555;">Your reservation at <b>{RESTAURANT_NAME}</b> is locked in.</p>
+            <div id="live-countdown" class="countdown">⏳ {countdown_text}</div>
             <div class="details">
-                <b>Assigned Table:</b> Table #{table_num}<br>
                 <b>Date:</b> {booking_date}<br>
                 <b>Time:</b> {format_12h(booking_time)}<br>
                 <b>Party Size:</b> {party_size} guests<br>
@@ -643,6 +703,7 @@ def reserve_table(
             </div>
             <a href="/" class="btn">View / Manage My Reservation</a>
         </div>
+        {countdown_script(booking_date, booking_time)}
     </body>
     </html>
     """)
@@ -669,8 +730,8 @@ def edit_booking(
         return error_card("❌ Invalid Date", "Reservations can only be updated to <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
         return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
-    if not is_not_past_datetime(booking_date, booking_time):
-        return error_card("❌ Past Time", "That time has already passed. Please choose a <b>current or upcoming time</b>.")
+    if not is_valid_lead_time(booking_date, booking_time):
+        return error_card("❌ Too Soon", "Reservations must be at least <b>1 hour from now</b> so we can prepare your table.")
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
