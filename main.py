@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 
 app = FastAPI(title="Restaurant Booking System")
-DB_NAME = "restaurant.db"
+DB_NAME = os.getenv("DB_PATH", "restaurant.db")
 RESTAURANT_NAME = "Jogja Ayam Gepuk"
 
 HQ_PHONE_DISPLAY = "014-3112942"
@@ -20,6 +20,7 @@ HQ_TIKTOK_URL = "https://www.tiktok.com/@jogjaayamgepukhq?_r=1&_t=ZS-9CR5r5wpPZC
 
 UNIFIED_HOURS = "11:30 AM – 9:15 PM (Daily)"
 ENABLE_ADMIN_ROUTES = os.getenv("ENABLE_ADMIN_ROUTES", "1").strip().lower() in ("1", "true", "yes")
+ADMIN_ONLY_MODE = os.getenv("ADMIN_ONLY_MODE", "0").strip().lower() in ("1", "true", "yes")
 
 BRANCHES = [
     {
@@ -111,7 +112,7 @@ BRANCH_MAP = {b["key"]: b for b in BRANCHES}
 BRANCH_LABELS = {b["key"]: b["label"] for b in BRANCHES}
 DEFAULT_BRANCH = BRANCHES[0]["key"]
 
-ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars
+ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")
 ADMIN_PATH = "/" + (os.getenv("ADMIN_PATH", "jogja-staff-9x4k2").strip("/") or "jogja-staff-9x4k2")
 ADMIN_COOKIE_NAME = "admin_session"
 CUSTOMER_COOKIE_NAME = "customer_booking"
@@ -658,6 +659,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
 
 def login_page(error: bool = False) -> HTMLResponse:
     error_msg = "<p style='color:#ff6b4a;'>❌ Incorrect PIN</p>" if error else ""
+    back_link = "" if ADMIN_ONLY_MODE else '<a href="/?new=1">← Back to Home</a>'
     return HTMLResponse(f"""
     <!DOCTYPE html>
     <html>
@@ -677,21 +679,24 @@ def login_page(error: bool = False) -> HTMLResponse:
     <body>
         <div class="box">
             <h2>🔒 Owner Dashboard</h2>
-            <p style="color:var(--muted);">Enter your staff PIN to view all bookings.</p>
+            <p style="color:var(--muted);">Enter your staff PIN to view reservations.</p>
             {error_msg}
             <form method="post" action="{ADMIN_PATH}" autocomplete="off">
                 <input type="password" name="pin" placeholder="PIN" required>
                 <button type="submit">Unlock Bookings</button>
             </form>
-            <a href="/?new=1">← Back to Home</a>
+            {back_link}
         </div>
     </body>
     </html>
     """)
 
-# 2. Main Hub Page: Choose a Branch First (Default Sort = Closest to Me)
+# 2. Main Hub Page: Choose a Branch First (or redirect to Admin in ADMIN_ONLY_MODE)
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, new: int = 0):
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
+
     if not new:
         existing = get_customer_booking(request)
         if existing:
@@ -811,6 +816,9 @@ def home(request: Request, new: int = 0):
 # 2b. Contact Us Page
 @app.get("/contact", response_class=HTMLResponse)
 def contact_page():
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
+
     branch_rows = "".join([
         f"""
         <div class="c-card">
@@ -872,6 +880,9 @@ def contact_page():
 # 2c. Dedicated Branch Reservation Form
 @app.get("/book/{branch_key}", response_class=HTMLResponse)
 def book_branch(branch_key: str):
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
+
     key = normalize_branch(branch_key)
     info = BRANCH_MAP[key]
 
@@ -1020,6 +1031,8 @@ def book_branch(branch_key: str):
 
 @app.get("/reserve")
 def reserve_get(branch: str = ""):
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
     key = normalize_branch(branch) if branch else ""
     return RedirectResponse(url=f"/book/{key}" if key else "/", status_code=303)
 
@@ -1033,6 +1046,9 @@ def reserve_table(
     booking_date: str = Form(...),
     booking_time: str = Form(...)
 ):
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
+
     branch_key = normalize_branch(branch)
     branch_name = BRANCH_LABELS[branch_key]
 
@@ -1134,6 +1150,9 @@ def edit_booking(
     booking_date: str = Form(...),
     booking_time: str = Form(...)
 ):
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
+
     booking = get_customer_booking(request)
     if not booking:
         return RedirectResponse(url="/", status_code=303)
@@ -1179,6 +1198,9 @@ def edit_booking(
 
 @app.post("/booking/cancel")
 def cancel_booking(request: Request):
+    if ADMIN_ONLY_MODE and ENABLE_ADMIN_ROUTES:
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
+
     token = request.cookies.get(CUSTOMER_COOKIE_NAME, "").strip()
     if token:
         conn = sqlite3.connect(DB_NAME, timeout=10)
@@ -1241,6 +1263,8 @@ if ENABLE_ADMIN_ROUTES:
             """ for b in bookings
         ]) or "<p>No active bookings right now.</p>"
 
+        home_link = "" if ADMIN_ONLY_MODE else f'<a href="/?new=1">Home</a>'
+
         return HTMLResponse(f"""
         <!DOCTYPE html>
         <html>
@@ -1267,7 +1291,7 @@ if ENABLE_ADMIN_ROUTES:
             <div class="top">
                 <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
                 <div class="nav-links">
-                    <a href="/?new=1">Home</a>
+                    {home_link}
                     <a href="{ADMIN_PATH}/logout">Lock</a>
                 </div>
             </div>
