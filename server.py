@@ -1,0 +1,540 @@
+from fastapi import FastAPI, Form, Query
+from fastapi.responses import HTMLResponse, RedirectResponse
+from datetime import datetime, time
+import re
+import sqlite3
+
+app = FastAPI(title="Restaurant Booking System")
+DB_NAME = "restaurant.db"
+RESTAURANT_NAME = "Jogja Ayam Gepuk"
+ADMIN_PIN = "1234"                        # <-- Change your private staff PIN here!
+OPEN_TIME = time(11, 30)
+LAST_BOOKING_TIME = time(20, 30)
+
+# 1. Setup Database & Default Tables
+def init_db():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS tables (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            table_number INTEGER UNIQUE NOT NULL,
+            capacity INTEGER NOT NULL
+        )
+    ''')
+    
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS bookings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            customer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            party_size INTEGER NOT NULL,
+            booking_date TEXT NOT NULL,
+            booking_time TEXT NOT NULL,
+            table_number INTEGER NOT NULL
+        )
+    ''')
+    
+    cursor.execute("SELECT COUNT(*) FROM tables")
+    if cursor.fetchone()[0] == 0:
+        sample_tables = [(1, 2), (2, 2), (3, 4), (4, 4), (5, 6)]
+        cursor.executemany(
+            "INSERT INTO tables (table_number, capacity) VALUES (?, ?)", 
+            sample_tables
+        )
+        
+    conn.commit()
+    conn.close()
+
+init_db()
+
+# Helper: Calculate how long from now until the reservation
+def time_until_booking(date_str: str, time_str: str) -> str:
+    try:
+        booking_dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
+        now = datetime.now()
+        diff = booking_dt - now
+        total_seconds = int(diff.total_seconds())
+        
+        if total_seconds < 0:
+            return "See you at the restaurant!"
+        
+        days = total_seconds // 86400
+        hours = (total_seconds % 86400) // 3600
+        minutes = (total_seconds % 3600) // 60
+        
+        parts = []
+        if days > 0:
+            parts.append(f"{days} day{'s' if days != 1 else ''}")
+        if hours > 0:
+            parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
+        if minutes > 0 or not parts:
+            parts.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
+            
+        return "In " + ", ".join(parts)
+    except Exception:
+        return "Scheduled"
+
+def format_12h(time_str: str) -> str:
+    try:
+        return datetime.strptime(time_str, "%H:%M").strftime("%I:%M %p").lstrip("0")
+    except ValueError:
+        return time_str
+
+PHONE_PATTERN = r"(?:011-?\d{8}|01[02-9]-?\d{7})"
+
+def normalize_phone(phone: str) -> str:
+    digits = re.sub(r"\D", "", phone)
+    if digits.startswith("60"):
+        digits = "0" + digits[2:]
+    return digits
+
+def is_valid_phone(phone: str) -> bool:
+    return bool(re.fullmatch(PHONE_PATTERN, phone.strip()))
+
+def is_within_hours(time_str: str) -> bool:
+    try:
+        parsed = datetime.strptime(time_str, "%H:%M").time()
+        return OPEN_TIME <= parsed <= LAST_BOOKING_TIME
+    except ValueError:
+        return False
+
+# 2. Public Customer Page (NO bookings list shown here)
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{RESTAURANT_NAME} — Table Booking</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            .header {{ text-align: center; padding: 20px; background: #1c1c1e; color: white; border-radius: 12px; margin-bottom: 20px; }}
+            .header h1 {{ margin: 0; font-size: 24px; }}
+            .header p {{ margin: 4px 0 0; font-size: 14px; color: #aeaeb2; }}
+            .form-box {{ background: white; padding: 18px; border-radius: 12px; border: 1px solid #e5e5ea; }}
+            label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
+            input, button {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
+            input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
+            .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
+            .input-error {{ border-color: #d93025; }}
+            button {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
+            .staff-link {{ text-align: center; margin-top: 24px; font-size: 13px; }}
+            .staff-link a {{ color: #8e8e93; text-decoration: none; }}
+        </style>
+    </head>
+    <body>
+        <div class="header">
+            <h1>{RESTAURANT_NAME}</h1>
+            <p>Online Table Reservation</p>
+        </div>
+
+        <div class="form-box">
+            <h3 style="margin-top:0;">🍽️ Reserve a Table</h3>
+            <form id="booking-form" action="/reserve" method="post">
+                <label>Full Name</label>
+                <input name="customer_name" placeholder="e.g. Ali bin Ahmad" required>
+                
+                <label>Phone Number</label>
+                <input id="phone" name="phone" type="tel" inputmode="tel" maxlength="12" pattern="(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})" title="Enter a valid Malaysian mobile number (e.g. 012-3456789 or 011-23456789)" placeholder="e.g. 012-3456789" required>
+                <p id="phone-error" class="field-error"></p>
+                
+                <label>Party Size (1–6 guests)</label>
+                <input id="party_size" name="party_size" type="number" inputmode="numeric" pattern="[1-6]" min="1" max="6" step="1" value="1" required>
+                
+                <label>Reservation Date</label>
+                <input id="booking_date" name="booking_date" type="date" required>
+                
+                <label>Reservation Time</label>
+                <input id="booking_time" name="booking_time" type="time" min="11:30" max="20:30" title="Reservations are available from 11:30 AM to 8:30 PM" required>
+                <p id="time-error" class="field-error"></p>
+                <p id="form-error" class="field-error"></p>
+                
+                <button type="submit">Reserve a Table</button>
+            </form>
+        </div>
+
+        <div class="staff-link">
+            <a href="/admin">🔒 Staff / Owner Login</a>
+        </div>
+
+        <script>
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const form = document.getElementById('booking-form');
+            const dateInput = document.getElementById('booking_date');
+            const timeInput = document.getElementById('booking_time');
+            const sizeInput = document.getElementById('party_size');
+            const phoneInput = document.getElementById('phone');
+            const phoneError = document.getElementById('phone-error');
+            const timeError = document.getElementById('time-error');
+            const formError = document.getElementById('form-error');
+            const phoneRegex = /^(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})$/;
+            if (!dateInput.value) {{
+                dateInput.value = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+            }}
+            if (!timeInput.value) {{
+                const cur = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
+                if (cur < '11:30') timeInput.value = '11:30';
+                else if (cur > '20:30') timeInput.value = '20:30';
+                else timeInput.value = cur;
+            }}
+            sizeInput.addEventListener('keydown', (e) => {{
+                if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault();
+            }});
+            sizeInput.addEventListener('input', () => {{
+                let digits = sizeInput.value.replace(/[^0-9]/g, '');
+                if (digits === '') {{
+                    sizeInput.value = '';
+                    return;
+                }}
+                let num = parseInt(digits, 10);
+                if (num > 6) num = 6;
+                if (num < 1) num = 1;
+                sizeInput.value = String(num);
+            }});
+            function validatePhone() {{
+                const val = phoneInput.value.trim();
+                if (!val) {{
+                    phoneError.textContent = '';
+                    phoneInput.classList.remove('input-error');
+                    return false;
+                }}
+                if (!phoneRegex.test(val)) {{
+                    phoneError.textContent = 'Please use phone number format (e.g. 012-3456789).';
+                    phoneInput.classList.add('input-error');
+                    return false;
+                }}
+                phoneError.textContent = '';
+                phoneInput.classList.remove('input-error');
+                return true;
+            }}
+            function validateTime() {{
+                const val = timeInput.value;
+                if (!val) {{
+                    timeError.textContent = '';
+                    timeInput.classList.remove('input-error');
+                    return false;
+                }}
+                if (val < '11:30') {{
+                    timeError.textContent = 'Restaurant opens at 11:30 AM. Please choose 11:30 AM or later.';
+                    timeInput.classList.add('input-error');
+                    return false;
+                }}
+                if (val > '20:30') {{
+                    timeError.textContent = 'Last reservation is at 8:30 PM.';
+                    timeInput.classList.add('input-error');
+                    return false;
+                }}
+                timeError.textContent = '';
+                timeInput.classList.remove('input-error');
+                return true;
+            }}
+            phoneInput.addEventListener('input', () => {{
+                phoneInput.value = phoneInput.value.replace(/[^0-9-]/g, '');
+                formError.textContent = '';
+                if (phoneRegex.test(phoneInput.value.trim())) {{
+                    phoneError.textContent = '';
+                    phoneInput.classList.remove('input-error');
+                }}
+            }});
+            phoneInput.addEventListener('blur', validatePhone);
+            timeInput.addEventListener('input', () => {{
+                formError.textContent = '';
+                validateTime();
+            }});
+            timeInput.addEventListener('change', validateTime);
+            timeInput.addEventListener('blur', validateTime);
+            form.addEventListener('submit', (e) => {{
+                formError.textContent = '';
+                const okPhone = validatePhone();
+                const okTime = validateTime();
+                if (!okPhone) {{
+                    formError.textContent = 'Please fix the phone number before reserving.';
+                    e.preventDefault();
+                    return;
+                }}
+                if (!okTime) {{
+                    formError.textContent = 'Reservations are available from 11:30 AM to 8:30 PM.';
+                    e.preventDefault();
+                }}
+            }});
+        </script>
+    </body>
+    </html>
+    """
+
+# Safe GET fallbacks so Back/Refresh on form action URLs redirects cleanly instead of 405
+@app.get("/reserve")
+def reserve_get():
+    return RedirectResponse(url="/", status_code=303)
+
+# 3. Customer Confirmation / Thank You Page
+@app.post("/reserve", response_class=HTMLResponse)
+def reserve_table(
+    customer_name: str = Form(...),
+    phone: str = Form(...),
+    party_size: int = Form(...),
+    booking_date: str = Form(...),
+    booking_time: str = Form(...)
+):
+    if not is_within_hours(booking_time):
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Outside Reservation Hours</title>
+            <style>
+                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
+                .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
+                a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+            </style>
+        </head>
+        <body>
+            <div class="box">
+                <h2>❌ Outside Reservation Hours</h2>
+                <p>Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.</p>
+                <a href="/">Go Back</a>
+            </div>
+        </body>
+        </html>
+        """
+
+    if party_size < 1 or party_size > 6:
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Invalid Party Size</title>
+            <style>
+                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
+                .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
+                a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+            </style>
+        </head>
+        <body>
+            <div class="box">
+                <h2>❌ Invalid Party Size</h2>
+                <p>Reservations are only available for <b>1 to 6 guests</b>.</p>
+                <a href="/">Go Back</a>
+            </div>
+        </body>
+        </html>
+        """
+
+    if not is_valid_phone(phone):
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Invalid Phone Number</title>
+            <style>
+                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
+                .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
+                a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+            </style>
+        </head>
+        <body>
+            <div class="box">
+                <h2>❌ Invalid Phone Number</h2>
+                <p>Please enter a valid mobile number (e.g. <b>012-3456789</b> or <b>011-23456789</b>).</p>
+                <a href="/">Go Back</a>
+            </div>
+        </body>
+        </html>
+        """
+
+    clean_phone = normalize_phone(phone)
+
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        cursor = conn.cursor()
+        
+        cursor.execute('''
+            SELECT table_number FROM tables 
+            WHERE capacity >= ? 
+            AND table_number NOT IN (
+                SELECT table_number FROM bookings 
+                WHERE booking_date = ? AND booking_time = ?
+            )
+            ORDER BY capacity ASC LIMIT 1
+        ''', (party_size, booking_date, booking_time))
+        
+        available_table = cursor.fetchone()
+        
+        if not available_table:
+            return f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <title>No Tables Available</title>
+                <style>
+                    body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; text-align: center; }}
+                    .box {{ background: #fff2f2; border: 1px solid #ffcccc; padding: 24px; border-radius: 12px; }}
+                    a {{ display: inline-block; margin-top: 20px; padding: 12px 24px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+                </style>
+            </head>
+            <body>
+                <div class="box">
+                    <h2>❌ Sorry, {customer_name}</h2>
+                    <p>No tables are available for <b>{party_size} guests</b> on <b>{booking_date}</b> at <b>{format_12h(booking_time)}</b>.</p>
+                    <a href="/">Try Another Time</a>
+                </div>
+            </body>
+            </html>
+            """
+        
+        table_num = available_table[0]
+        cursor.execute('''
+            INSERT INTO bookings (customer_name, phone, party_size, booking_date, booking_time, table_number)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (customer_name, clean_phone, party_size, booking_date, booking_time, table_num))
+        
+        conn.commit()
+    finally:
+        conn.close()
+    
+    countdown_text = time_until_booking(booking_date, booking_time)
+    
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Reservation Confirmed — {RESTAURANT_NAME}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 30px auto; padding: 15px; background: #f9f9fb; }}
+            .confirm-card {{ background: white; border: 1px solid #d1e7dd; padding: 24px; border-radius: 14px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }}
+            .badge {{ display: inline-block; background: #d1e7dd; color: #0f5132; padding: 6px 14px; border-radius: 20px; font-weight: bold; font-size: 14px; margin-bottom: 10px; }}
+            .countdown {{ background: #eef6ff; color: #0056b3; padding: 14px; border-radius: 10px; font-size: 18px; font-weight: bold; margin: 18px 0; }}
+            .details {{ text-align: left; background: #f8f9fa; padding: 14px; border-radius: 10px; line-height: 1.8; font-size: 15px; }}
+            a.btn {{ display: block; margin-top: 20px; padding: 12px; background: #007AFF; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }}
+        </style>
+    </head>
+    <body>
+        <div class="confirm-card">
+            <div class="badge">✅ Confirmed</div>
+            <h2>Thank you for your reservation, {customer_name}!</h2>
+            <p style="color:#555;">Your table at <b>{RESTAURANT_NAME}</b> is locked in.</p>
+            
+            <div class="countdown">
+                ⏳ {countdown_text}
+            </div>
+            
+            <div class="details">
+                <b>Assigned Table:</b> Table #{table_num}<br>
+                <b>Date:</b> {booking_date}<br>
+                <b>Time:</b> {format_12h(booking_time)}<br>
+                <b>Party Size:</b> {party_size} guests<br>
+                <b>Contact:</b> {clean_phone}
+            </div>
+            
+            <a href="/" class="btn">← Make Another Booking</a>
+        </div>
+    </body>
+    </html>
+    """
+
+# 4. Private Owner / Staff Page (/admin)
+@app.get("/admin", response_class=HTMLResponse)
+def admin_panel(pin: str = Query(default="")):
+    if pin != ADMIN_PIN:
+        error_msg = "<p style='color:red;'>❌ Incorrect PIN</p>" if pin else ""
+        return f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Staff Login — {RESTAURANT_NAME}</title>
+            <style>
+                body {{ font-family: -apple-system, sans-serif; max-width: 400px; margin: 60px auto; padding: 20px; text-align: center; background: #f9f9fb; }}
+                .box {{ background: white; padding: 24px; border-radius: 12px; border: 1px solid #ddd; }}
+                input, button {{ width: 100%; padding: 12px; margin: 8px 0; box-sizing: border-box; font-size: 18px; border-radius: 8px; border: 1px solid #ccc; text-align: center; }}
+                button {{ background: #1c1c1e; color: white; border: none; font-weight: bold; }}
+            </style>
+        </head>
+        <body>
+            <div class="box">
+                <h2>🔒 Owner Dashboard</h2>
+                <p>Enter your staff PIN to view all bookings.</p>
+                {error_msg}
+                <form method="get" action="/admin">
+                    <input type="password" name="pin" placeholder="PIN" required>
+                    <button type="submit">Unlock Bookings</button>
+                </form>
+                <a href="/">← Back to Public Booking Page</a>
+            </div>
+        </body>
+        </html>
+        """
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        conn.row_factory = sqlite3.Row
+        bookings = conn.execute("SELECT * FROM bookings ORDER BY booking_date, booking_time").fetchall()
+    finally:
+        conn.close()
+    total_guests = sum(b['party_size'] for b in bookings)
+    cards = "".join([
+        f"""
+        <div class="card">
+            <b>{b['customer_name']}</b> ({b['party_size']} pax)
+            <span class="tag">Table #{b['table_number']}</span><br>
+            📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
+            📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
+            <form method="post" action="/admin/delete" style="margin-top:8px;">
+                <input type="hidden" name="booking_id" value="{b['id']}">
+                <input type="hidden" name="pin" value="{pin}">
+                <button type="submit" class="del-btn">Cancel / Clear Table</button>
+            </form>
+        </div>
+        """ for b in bookings
+    ]) or "<p>No active bookings right now.</p>"
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Owner Dashboard — {RESTAURANT_NAME}</title>
+        <style>
+            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
+            .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }}
+            .card {{ background: white; border: 1px solid #ddd; padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
+            .tag {{ background: #eef6ff; color: #0056b3; padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
+            .del-btn {{ background: #ff3b30; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
+        </style>
+    </head>
+    <body>
+        <div class="top">
+            <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
+            <a href="/">Public Page →</a>
+        </div>
+        {cards}
+    </body>
+    </html>
+    """
+
+# Safe GET fallback so Back/Refresh on /admin/delete returns to login without 405
+@app.get("/admin/delete")
+def delete_booking_get():
+    return RedirectResponse(url="/admin", status_code=303)
+
+# 5. Cancel / Clear Booking from Admin Panel
+@app.post("/admin/delete")
+def delete_booking(booking_id: int = Form(...), pin: str = Form(...)):
+    if pin != ADMIN_PIN:
+        return RedirectResponse(url="/admin", status_code=303)
+
+    conn = sqlite3.connect(DB_NAME, timeout=10)
+    try:
+        conn.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return RedirectResponse(url=f"/admin?pin={pin}", status_code=303)
