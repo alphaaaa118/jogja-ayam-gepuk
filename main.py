@@ -141,6 +141,14 @@ def is_not_past_date(date_str: str) -> bool:
     except ValueError:
         return False
 
+def is_not_past_datetime(date_str: str, time_str: str) -> bool:
+    try:
+        booking_dt = datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
+        now = datetime.now().replace(second=0, microsecond=0)
+        return booking_dt >= now
+    except ValueError:
+        return False
+
 def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
     return HTMLResponse(f"""
     <!DOCTYPE html>
@@ -234,6 +242,7 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             const now = new Date();
             const pad = (n) => String(n).padStart(2, '0');
             const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+            const curTime = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
             const editForm = document.getElementById('edit-form');
             const editDate = document.getElementById('edit_date');
             const editTime = document.getElementById('edit_time');
@@ -275,14 +284,19 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
                     editTime.classList.add('input-error');
                     return false;
                 }}
+                if (editDate.value === today && val < curTime) {{
+                    editTimeError.textContent = 'That time has already passed. Choose a current or upcoming time.';
+                    editTime.classList.add('input-error');
+                    return false;
+                }}
                 editTimeError.textContent = '';
                 editTime.classList.remove('input-error');
                 return true;
             }}
 
-            editDate.addEventListener('input', validateEditDate);
-            editDate.addEventListener('change', validateEditDate);
-            editDate.addEventListener('blur', validateEditDate);
+            editDate.addEventListener('input', () => {{ validateEditDate(); validateEditTime(); }});
+            editDate.addEventListener('change', () => {{ validateEditDate(); validateEditTime(); }});
+            editDate.addEventListener('blur', () => {{ validateEditDate(); validateEditTime(); }});
             editTime.addEventListener('input', validateEditTime);
             editTime.addEventListener('change', validateEditTime);
             editTime.addEventListener('blur', validateEditTime);
@@ -398,6 +412,7 @@ def home(request: Request, new: int = 0):
             const now = new Date();
             const pad = (n) => String(n).padStart(2, '0');
             const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+            const curTime = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
             const form = document.getElementById('booking-form');
             const dateInput = document.getElementById('booking_date');
             const timeInput = document.getElementById('booking_time');
@@ -413,10 +428,9 @@ def home(request: Request, new: int = 0):
                 dateInput.value = today;
             }}
             if (!timeInput.value) {{
-                const cur = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
-                if (cur < '11:30') timeInput.value = '11:30';
-                else if (cur > '20:30') timeInput.value = '20:30';
-                else timeInput.value = cur;
+                if (curTime < '11:30') timeInput.value = '11:30';
+                else if (curTime > '20:30') timeInput.value = '20:30';
+                else timeInput.value = curTime;
             }}
             sizeInput.addEventListener('keydown', (e) => {{
                 if (['e', 'E', '+', '-', '.'].includes(e.key)) e.preventDefault();
@@ -481,6 +495,11 @@ def home(request: Request, new: int = 0):
                     timeInput.classList.add('input-error');
                     return false;
                 }}
+                if (dateInput.value === today && val < curTime) {{
+                    timeError.textContent = 'That time has already passed. Choose a current or upcoming time.';
+                    timeInput.classList.add('input-error');
+                    return false;
+                }}
                 timeError.textContent = '';
                 timeInput.classList.remove('input-error');
                 return true;
@@ -497,9 +516,16 @@ def home(request: Request, new: int = 0):
             dateInput.addEventListener('input', () => {{
                 formError.textContent = '';
                 validateDate();
+                validateTime();
             }});
-            dateInput.addEventListener('change', validateDate);
-            dateInput.addEventListener('blur', validateDate);
+            dateInput.addEventListener('change', () => {{
+                validateDate();
+                validateTime();
+            }});
+            dateInput.addEventListener('blur', () => {{
+                validateDate();
+                validateTime();
+            }});
             timeInput.addEventListener('input', () => {{
                 formError.textContent = '';
                 validateTime();
@@ -522,7 +548,7 @@ def home(request: Request, new: int = 0):
                     return;
                 }}
                 if (!okTime) {{
-                    formError.textContent = 'Reservations are available from 11:30 AM to 8:30 PM.';
+                    formError.textContent = 'Please choose a valid upcoming reservation time.';
                     e.preventDefault();
                 }}
             }});
@@ -548,6 +574,8 @@ def reserve_table(
         return error_card("❌ Invalid Date", "Reservations can only be made for <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
         return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
+    if not is_not_past_datetime(booking_date, booking_time):
+        return error_card("❌ Past Time", "That time has already passed. Please choose a <b>current or upcoming time</b>.")
     if party_size < 1 or party_size > 6:
         return error_card("❌ Invalid Party Size", "Reservations are only available for <b>1 to 6 guests</b>.")
     if not is_valid_phone(phone):
@@ -641,6 +669,8 @@ def edit_booking(
         return error_card("❌ Invalid Date", "Reservations can only be updated to <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
         return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
+    if not is_not_past_datetime(booking_date, booking_time):
+        return error_card("❌ Past Time", "That time has already passed. Please choose a <b>current or upcoming time</b>.")
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
