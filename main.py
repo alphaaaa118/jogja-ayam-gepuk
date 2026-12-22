@@ -4,7 +4,6 @@ from datetime import datetime, time, timedelta
 from urllib.parse import quote_plus
 import hashlib
 import hmac
-import json
 import os
 import re
 import secrets
@@ -172,8 +171,10 @@ def directions_dropdown_html(branch_key: str) -> str:
     )
 
 SHARED_NAV_CSS = """
-.topbar { display: flex; justify-content: space-between; align-items: center; background: #1c1c1e; color: white; padding: 14px 16px; border-radius: 12px; margin-bottom: 16px; position: relative; }
-.topbar-title h1 { margin: 0; font-size: 20px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; background: #1c1c1e; color: white; padding: 14px 16px; border-radius: 12px; margin-bottom: 16px; position: relative; gap: 10px; }
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.back-chip { display: inline-flex; align-items: center; gap: 4px; background: #2c2c2e; color: white; text-decoration: none; font-size: 13px; font-weight: 600; padding: 7px 11px; border-radius: 8px; border: 1px solid #3a3a3c; white-space: nowrap; }
+.topbar-title h1 { margin: 0; font-size: 19px; }
 .topbar-title p { margin: 2px 0 0; font-size: 12px; color: #aeaeb2; }
 .menu-btn { background: transparent; border: 1px solid #3a3a3c; color: white; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
 .menu-drawer { display: none; position: absolute; right: 12px; top: 58px; background: white; border: 1px solid #d1d1d6; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); min-width: 170px; z-index: 50; overflow: hidden; }
@@ -213,12 +214,16 @@ document.addEventListener('click', (e) => {
 </script>
 """
 
-def topbar_html(subtitle: str) -> str:
+def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "← Back") -> str:
+    back_html = f'<a class="back-chip" href="{back_href}">{back_label}</a>' if back_href else ""
     return f"""
     <div class="topbar">
-        <div class="topbar-title">
-            <h1>{RESTAURANT_NAME}</h1>
-            <p>{subtitle}</p>
+        <div class="topbar-left">
+            {back_html}
+            <div class="topbar-title">
+                <h1>{RESTAURANT_NAME}</h1>
+                <p>{subtitle}</p>
+            </div>
         </div>
         <button type="button" class="menu-btn" aria-label="Open menu" onclick="toggleMenu()">☰</button>
         <div id="nav-drawer" class="menu-drawer">
@@ -229,13 +234,12 @@ def topbar_html(subtitle: str) -> str:
     </div>
     """
 
-def make_session_token(pin: str) -> str:
-    return hmac.new(COOKIE_SECRET.encode(), pin.encode(), hashlib.sha256).hexdigest()
+# Per-session nonce stored in memory so admin locks immediately on close/leave
+ACTIVE_ADMIN_NONCES: set[str] = set()
 
 def is_admin_authenticated(request: Request) -> bool:
-    token = request.cookies.get(ADMIN_COOKIE_NAME, "")
-    expected = make_session_token(ADMIN_PIN)
-    return bool(token) and hmac.compare_digest(token, expected)
+    nonce = request.cookies.get(ADMIN_COOKIE_NAME, "").strip()
+    return bool(nonce) and nonce in ACTIVE_ADMIN_NONCES
 
 def get_customer_booking(request: Request):
     token = request.cookies.get(CUSTOMER_COOKIE_NAME, "").strip()
@@ -400,12 +404,10 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             .input-error {{ border-color: #d93025; }}
             .save-btn {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 10px; cursor: pointer; }}
             .cancel-btn {{ background: #ff3b30; color: white; border: none; font-weight: bold; margin-top: 8px; cursor: pointer; }}
-            .links {{ text-align: center; margin-top: 18px; font-size: 13px; }}
-            .links a {{ color: #6e6e73; text-decoration: none; }}
         </style>
     </head>
     <body>
-        {topbar_html(f"{branch_info['label']} · Active Reservation")}
+        {topbar_html(f"{branch_info['label']} · Active Reservation", back_href="/?new=1", back_label="← Branches")}
         <div class="card">
             <div class="badge">✅ Reserved</div>
             <h3 style="margin:4px 0 8px;">{booking['customer_name']}</h3>
@@ -431,9 +433,6 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             <form method="post" action="/booking/cancel">
                 <button type="submit" class="cancel-btn">Cancel Reservation</button>
             </form>
-        </div>
-        <div class="links">
-            <a href="/?new=1">Choose Branch / Book Another Table</a>
         </div>
         {SHARED_NAV_JS}
         {countdown_script(booking['booking_date'], booking['booking_time'])}
@@ -516,7 +515,7 @@ def login_page(error: bool = False) -> HTMLResponse:
     </html>
     """)
 
-# 2. Main Hub Page: Choose a Branch First (with Sort By + Directions Dropdown)
+# 2. Main Hub Page: Choose a Branch First
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, new: int = 0):
     if not new:
@@ -587,7 +586,6 @@ def home(request: Request, new: int = 0):
             const listEl = document.getElementById('branch-list');
             const sortSelect = document.getElementById('sort-select');
             const statusEl = document.getElementById('sort-status');
-
             function haversineKm(lat1, lon1, lat2, lon2) {{
                 const R = 6371;
                 const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -597,15 +595,11 @@ def home(request: Request, new: int = 0):
                           Math.sin(dLon / 2) * Math.sin(dLon / 2);
                 return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
             }}
-
             function applySort(mode) {{
                 const cards = Array.from(listEl.querySelectorAll('.branch-card'));
                 if (mode === 'default') {{
                     statusEl.textContent = '';
-                    cards.forEach((c) => {{
-                        const d = c.querySelector('.dist-label');
-                        if (d) d.style.display = 'none';
-                    }});
+                    cards.forEach((c) => {{ const d = c.querySelector('.dist-label'); if (d) d.style.display = 'none'; }});
                     cards.sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
                     cards.forEach((c) => listEl.appendChild(c));
                 }} else if (mode === 'alpha') {{
@@ -613,35 +607,25 @@ def home(request: Request, new: int = 0):
                     cards.sort((a, b) => a.dataset.name.localeCompare(b.dataset.name));
                     cards.forEach((c) => listEl.appendChild(c));
                 }} else if (mode === 'closest') {{
-                    if (!navigator.geolocation) {{
-                        statusEl.textContent = 'Location is not supported by this browser.';
-                        return;
-                    }}
+                    if (!navigator.geolocation) {{ statusEl.textContent = 'Location is not supported by this browser.'; return; }}
                     statusEl.textContent = 'Finding your location…';
                     navigator.geolocation.getCurrentPosition(
                         (pos) => {{
-                            const uLat = pos.coords.latitude;
-                            const uLng = pos.coords.longitude;
+                            const uLat = pos.coords.latitude, uLng = pos.coords.longitude;
                             cards.forEach((c) => {{
                                 const km = haversineKm(uLat, uLng, Number(c.dataset.lat), Number(c.dataset.lng));
                                 c.dataset.dist = String(km);
                                 const d = c.querySelector('.dist-label');
-                                if (d) {{
-                                    d.textContent = `~${{km.toFixed(1)}} km away`;
-                                    d.style.display = 'block';
-                                }}
+                                if (d) {{ d.textContent = `~${{km.toFixed(1)}} km away`; d.style.display = 'block'; }}
                             }});
                             cards.sort((a, b) => Number(a.dataset.dist) - Number(b.dataset.dist));
                             cards.forEach((c) => listEl.appendChild(c));
                             statusEl.textContent = 'Sorted by closest branch (approximate distance).';
                         }},
-                        () => {{
-                            statusEl.textContent = 'Location permission denied. Showing current order.';
-                        }}
+                        () => {{ statusEl.textContent = 'Location permission denied. Showing current order.'; }}
                     );
                 }}
             }}
-
             sortSelect.addEventListener('change', () => applySort(sortSelect.value));
         </script>
     </body>
@@ -675,11 +659,10 @@ def contact_page():
             .c-card h3 {{ margin: 0 0 4px; font-size: 16px; }}
             .addr {{ margin: 0; font-size: 13px; color: #555; }}
             .hours {{ margin: 4px 0 10px; font-size: 12px; color: #6e6e73; }}
-            .back-btn {{ display: block; text-align: center; padding: 12px; background: #1c1c1e; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; margin-top: 8px; }}
         </style>
     </head>
     <body>
-        {topbar_html("Contact Us")}
+        {topbar_html("Contact Us", back_href="/?new=1", back_label="← Branches")}
         <div class="box">
             <h3 style="margin-top:0;">📞 General Inquiries & Catering</h3>
             <p style="font-size:14px; color:#333; line-height:1.7; margin:0;">
@@ -689,7 +672,6 @@ def contact_page():
             </p>
         </div>
         {branch_rows}
-        <a href="/?new=1" class="back-btn">← Back to Branches</a>
         {SHARED_NAV_JS}
     </body>
     </html>
@@ -718,46 +700,33 @@ def book_branch(branch_key: str):
             .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
             .input-error {{ border-color: #d93025; }}
             button[type="submit"] {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 14px; cursor: pointer; }}
-            .back-links {{ text-align: center; margin-top: 20px; font-size: 13px; }}
-            .back-links a {{ color: #8e8e93; text-decoration: none; }}
         </style>
     </head>
     <body>
-        {topbar_html(f"{info['label']} Branch")}
+        {topbar_html(f"{info['label']} Branch", back_href="/?new=1", back_label="← Branches")}
         <div class="form-box">
             <h3 style="margin:0;">🍽️ Reserve at {info['label']}</h3>
             <p class="meta">{info['address']}<br>🕒 {info['hours']}</p>
             {directions_dropdown_html(key)}
             <form id="booking-form" action="/reserve" method="post" style="margin-top:10px;">
                 <input type="hidden" name="branch" value="{key}">
-
                 <label>Full Name</label>
                 <input name="customer_name" placeholder="e.g. Ali bin Ahmad" required>
-
                 <label>Phone Number</label>
                 <input id="phone" name="phone" type="tel" inputmode="tel" maxlength="12" pattern="(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})" title="Enter a valid Malaysian mobile number (e.g. 012-3456789 or 011-23456789)" placeholder="e.g. 012-3456789" required>
                 <p id="phone-error" class="field-error"></p>
-
                 <label>Party Size (1–6 guests)</label>
                 <input id="party_size" name="party_size" type="number" inputmode="numeric" pattern="[1-6]" min="1" max="6" step="1" value="1" required>
-
                 <label>Reservation Date</label>
                 <input id="booking_date" name="booking_date" type="date" required>
                 <p id="date-error" class="field-error"></p>
-
                 <label>Reservation Time</label>
                 <input id="booking_time" name="booking_time" type="time" min="11:30" max="20:30" title="Reservations are available from 11:30 AM to 8:30 PM" required>
                 <p id="time-error" class="field-error"></p>
                 <p id="form-error" class="field-error"></p>
-
                 <button type="submit">Reserve at {info['label']}</button>
             </form>
         </div>
-
-        <div class="back-links">
-            <a href="/?new=1">← Change Branch</a>
-        </div>
-
         {SHARED_NAV_JS}
         <script>
             const pad = (n) => String(n).padStart(2, '0');
@@ -771,7 +740,6 @@ def book_branch(branch_key: str):
             const timeError = document.getElementById('time-error');
             const formError = document.getElementById('form-error');
             const phoneRegex = /^(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})$/;
-
             function getNowParts() {{
                 const now = new Date();
                 const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
@@ -790,8 +758,7 @@ def book_branch(branch_key: str):
             sizeInput.addEventListener('input', () => {{
                 let digits = sizeInput.value.replace(/[^0-9]/g, '');
                 if (digits === '') {{ sizeInput.value = ''; return; }}
-                let num = parseInt(digits, 10);
-                sizeInput.value = String(Math.min(6, Math.max(1, num)));
+                sizeInput.value = String(Math.min(6, Math.max(1, parseInt(digits, 10))));
             }});
             function validatePhone() {{
                 const val = phoneInput.value.trim();
@@ -920,7 +887,7 @@ def reserve_table(
         </style>
     </head>
     <body>
-        {topbar_html("Reservation Confirmed")}
+        {topbar_html("Reservation Confirmed", back_href="/?new=1", back_label="← Branches")}
         <div class="confirm-card">
             <div class="badge">✅ Confirmed</div>
             <h2>Thank you, {customer_name}!</h2>
@@ -1014,7 +981,7 @@ def cancel_booking(request: Request):
     response.delete_cookie(key=CUSTOMER_COOKIE_NAME, path="/")
     return response
 
-# 4. Private Owner / Staff Page (/admin)
+# 4. Private Owner / Staff Page (/admin) — auto-locks on leave/close
 @app.get("/admin", response_class=HTMLResponse)
 def admin_panel(request: Request, branch: str = Query(default="all")):
     if not is_admin_authenticated(request):
@@ -1068,6 +1035,7 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
     <html>
     <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
         <title>Owner Dashboard — {RESTAURANT_NAME}</title>
         <style>
             body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; background: #f9f9fb; }}
@@ -1091,6 +1059,24 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
         </div>
         <div class="filters">{"".join(filter_links)}</div>
         {cards}
+        <script>
+            let submittedDelete = false;
+            document.querySelectorAll('form[action="/admin/delete"]').forEach((form) => {{
+                form.addEventListener('submit', () => {{ submittedDelete = true; }});
+            }});
+            function lockNow() {{
+                if (submittedDelete) return;
+                if (navigator.sendBeacon) {{
+                    navigator.sendBeacon('/admin/logout');
+                }} else {{
+                    fetch('/admin/logout', {{ method: 'POST', keepalive: true }});
+                }}
+            }}
+            window.addEventListener('pagehide', lockNow);
+            window.addEventListener('pageshow', (e) => {{
+                if (e.persisted) window.location.reload();
+            }});
+        </script>
     </body>
     </html>
     """)
@@ -1100,19 +1086,22 @@ def admin_login(request: Request, pin: str = Form(...)):
     if not hmac.compare_digest(pin, ADMIN_PIN):
         return login_page(error=True)
 
+    nonce = secrets.token_urlsafe(24)
+    ACTIVE_ADMIN_NONCES.add(nonce)
     response = RedirectResponse(url="/admin", status_code=303)
     response.set_cookie(
         key=ADMIN_COOKIE_NAME,
-        value=make_session_token(ADMIN_PIN),
+        value=nonce,
         httponly=True,
         samesite="lax",
         path="/admin",
-        max_age=60 * 60 * 12,
     )
     return response
 
-@app.get("/admin/logout")
-def admin_logout():
+@app.api_route("/admin/logout", methods=["GET", "POST"])
+def admin_logout(request: Request):
+    nonce = request.cookies.get(ADMIN_COOKIE_NAME, "").strip()
+    ACTIVE_ADMIN_NONCES.discard(nonce)
     response = RedirectResponse(url="/admin", status_code=303)
     response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/admin")
     return response
