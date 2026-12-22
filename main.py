@@ -876,10 +876,11 @@ def admin_panel(request: Request, branch: str = Query(default="all")):
         conn.close()
 
     total_guests = sum(b["party_size"] for b in bookings)
+    all_active = "active" if branch_filter == "all" else ""
     filter_links = [
-        f'<a class="chip {\'active\' if branch_filter == \'all\' else \'\'}" href="/admin?branch=all">All</a>'
+        f'<a class="chip {all_active}" href="/admin?branch=all">All</a>'
     ] + [
-        f'<a class="chip {\'active\' if branch_filter == k else \'\'}" href="/admin?branch={k}">{v}</a>'
+        f'<a class="chip {"active" if branch_filter == k else ""}" href="/admin?branch={k}">{v}</a>'
         for k, v in BRANCHES
     ]
 
