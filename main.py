@@ -134,6 +134,13 @@ def is_within_hours(time_str: str) -> bool:
     except ValueError:
         return False
 
+def is_not_past_date(date_str: str) -> bool:
+    try:
+        parsed_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        return parsed_date >= datetime.now().date()
+    except ValueError:
+        return False
+
 def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
     return HTMLResponse(f"""
     <!DOCTYPE html>
@@ -160,6 +167,8 @@ def error_card(title: str, message: str, back_url: str = "/") -> HTMLResponse:
 def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
     countdown_text = time_until_booking(booking["booking_date"], booking["booking_time"])
     notice_html = f'<div class="notice">{notice}</div>' if notice else ""
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    min_date_attr = today_str if booking["booking_date"] >= today_str else booking["booking_date"]
     return HTMLResponse(f"""
     <!DOCTYPE html>
     <html>
@@ -179,6 +188,8 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             label {{ font-size: 13px; font-weight: 600; color: #333; display: block; margin-top: 10px; }}
             input, button {{ width: 100%; padding: 12px; margin: 4px 0 8px; box-sizing: border-box; font-size: 16px; border-radius: 8px; border: 1px solid #ccc; color: #111; }}
             input[type="date"], input[type="time"] {{ display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 46px; -webkit-appearance: none; appearance: none; background: white; color: #111; -webkit-text-fill-color: #111; }}
+            .field-error {{ color: #d93025; font-size: 13px; margin: -2px 0 6px; min-height: 16px; }}
+            .input-error {{ border-color: #d93025; }}
             .save-btn {{ background: #007AFF; color: white; border: none; font-weight: bold; margin-top: 10px; cursor: pointer; }}
             .cancel-btn {{ background: #ff3b30; color: white; border: none; font-weight: bold; margin-top: 8px; cursor: pointer; }}
             .links {{ text-align: center; margin-top: 18px; font-size: 13px; display: flex; justify-content: center; gap: 18px; }}
@@ -202,11 +213,13 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
                 <b>Party Size:</b> {booking['party_size']} guests<br>
                 <b>Contact:</b> {booking['phone']}
             </div>
-            <form method="post" action="/booking/edit">
+            <form id="edit-form" method="post" action="/booking/edit">
                 <label>Change Date</label>
-                <input name="booking_date" type="date" value="{booking['booking_date']}" required>
+                <input id="edit_date" name="booking_date" type="date" min="{min_date_attr}" value="{booking['booking_date']}" required>
+                <p id="edit-date-error" class="field-error"></p>
                 <label>Change Time</label>
-                <input name="booking_time" type="time" min="11:30" max="20:30" value="{booking['booking_time']}" title="Reservations are available from 11:30 AM to 8:30 PM" required>
+                <input id="edit_time" name="booking_time" type="time" min="11:30" max="20:30" value="{booking['booking_time']}" title="Reservations are available from 11:30 AM to 8:30 PM" required>
+                <p id="edit-time-error" class="field-error"></p>
                 <button type="submit" class="save-btn">Save Date / Time Changes</button>
             </form>
             <form method="post" action="/booking/cancel">
@@ -217,6 +230,70 @@ def manage_booking_page(booking, notice: str = "") -> HTMLResponse:
             <a href="/?new=1">Book Another Table</a>
             <a href="/admin">🔒 Staff Login</a>
         </div>
+        <script>
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+            const editForm = document.getElementById('edit-form');
+            const editDate = document.getElementById('edit_date');
+            const editTime = document.getElementById('edit_time');
+            const editDateError = document.getElementById('edit-date-error');
+            const editTimeError = document.getElementById('edit-time-error');
+            editDate.min = today;
+
+            function validateEditDate() {{
+                const val = editDate.value;
+                if (!val) {{
+                    editDateError.textContent = '';
+                    editDate.classList.remove('input-error');
+                    return false;
+                }}
+                if (val < today) {{
+                    editDateError.textContent = 'Past dates are not allowed. Choose today or later.';
+                    editDate.classList.add('input-error');
+                    return false;
+                }}
+                editDateError.textContent = '';
+                editDate.classList.remove('input-error');
+                return true;
+            }}
+
+            function validateEditTime() {{
+                const val = editTime.value;
+                if (!val) {{
+                    editTimeError.textContent = '';
+                    editTime.classList.remove('input-error');
+                    return false;
+                }}
+                if (val < '11:30') {{
+                    editTimeError.textContent = 'Restaurant opens at 11:30 AM. Please choose 11:30 AM or later.';
+                    editTime.classList.add('input-error');
+                    return false;
+                }}
+                if (val > '20:30') {{
+                    editTimeError.textContent = 'Last reservation is at 8:30 PM.';
+                    editTime.classList.add('input-error');
+                    return false;
+                }}
+                editTimeError.textContent = '';
+                editTime.classList.remove('input-error');
+                return true;
+            }}
+
+            editDate.addEventListener('input', validateEditDate);
+            editDate.addEventListener('change', validateEditDate);
+            editDate.addEventListener('blur', validateEditDate);
+            editTime.addEventListener('input', validateEditTime);
+            editTime.addEventListener('change', validateEditTime);
+            editTime.addEventListener('blur', validateEditTime);
+            editForm.addEventListener('submit', (e) => {{
+                const okDate = validateEditDate();
+                const okTime = validateEditTime();
+                if (!okDate || !okTime) {{
+                    e.preventDefault();
+                }}
+            }});
+        </script>
     </body>
     </html>
     """)
@@ -302,6 +379,7 @@ def home(request: Request, new: int = 0):
                 
                 <label>Reservation Date</label>
                 <input id="booking_date" name="booking_date" type="date" required>
+                <p id="date-error" class="field-error"></p>
                 
                 <label>Reservation Time</label>
                 <input id="booking_time" name="booking_time" type="time" min="11:30" max="20:30" title="Reservations are available from 11:30 AM to 8:30 PM" required>
@@ -319,17 +397,20 @@ def home(request: Request, new: int = 0):
         <script>
             const now = new Date();
             const pad = (n) => String(n).padStart(2, '0');
+            const today = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
             const form = document.getElementById('booking-form');
             const dateInput = document.getElementById('booking_date');
             const timeInput = document.getElementById('booking_time');
             const sizeInput = document.getElementById('party_size');
             const phoneInput = document.getElementById('phone');
             const phoneError = document.getElementById('phone-error');
+            const dateError = document.getElementById('date-error');
             const timeError = document.getElementById('time-error');
             const formError = document.getElementById('form-error');
             const phoneRegex = /^(011-?[0-9]{{8}}|01[02-9]-?[0-9]{{7}})$/;
+            dateInput.min = today;
             if (!dateInput.value) {{
-                dateInput.value = `${{now.getFullYear()}}-${{pad(now.getMonth() + 1)}}-${{pad(now.getDate())}}`;
+                dateInput.value = today;
             }}
             if (!timeInput.value) {{
                 const cur = `${{pad(now.getHours())}}:${{pad(now.getMinutes())}}`;
@@ -367,6 +448,22 @@ def home(request: Request, new: int = 0):
                 phoneInput.classList.remove('input-error');
                 return true;
             }}
+            function validateDate() {{
+                const val = dateInput.value;
+                if (!val) {{
+                    dateError.textContent = '';
+                    dateInput.classList.remove('input-error');
+                    return false;
+                }}
+                if (val < today) {{
+                    dateError.textContent = 'Past dates are not allowed. Choose today or later.';
+                    dateInput.classList.add('input-error');
+                    return false;
+                }}
+                dateError.textContent = '';
+                dateInput.classList.remove('input-error');
+                return true;
+            }}
             function validateTime() {{
                 const val = timeInput.value;
                 if (!val) {{
@@ -397,6 +494,12 @@ def home(request: Request, new: int = 0):
                 }}
             }});
             phoneInput.addEventListener('blur', validatePhone);
+            dateInput.addEventListener('input', () => {{
+                formError.textContent = '';
+                validateDate();
+            }});
+            dateInput.addEventListener('change', validateDate);
+            dateInput.addEventListener('blur', validateDate);
             timeInput.addEventListener('input', () => {{
                 formError.textContent = '';
                 validateTime();
@@ -406,9 +509,15 @@ def home(request: Request, new: int = 0):
             form.addEventListener('submit', (e) => {{
                 formError.textContent = '';
                 const okPhone = validatePhone();
+                const okDate = validateDate();
                 const okTime = validateTime();
                 if (!okPhone) {{
                     formError.textContent = 'Please fix the phone number before reserving.';
+                    e.preventDefault();
+                    return;
+                }}
+                if (!okDate) {{
+                    formError.textContent = 'Please choose today or a future date.';
                     e.preventDefault();
                     return;
                 }}
@@ -435,6 +544,8 @@ def reserve_table(
     booking_date: str = Form(...),
     booking_time: str = Form(...)
 ):
+    if not is_not_past_date(booking_date):
+        return error_card("❌ Invalid Date", "Reservations can only be made for <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
         return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
     if party_size < 1 or party_size > 6:
@@ -526,11 +637,14 @@ def edit_booking(
     booking = get_customer_booking(request)
     if not booking:
         return RedirectResponse(url="/", status_code=303)
+    if not is_not_past_date(booking_date):
+        return error_card("❌ Invalid Date", "Reservations can only be updated to <b>today or a future date</b>.")
     if not is_within_hours(booking_time):
         return error_card("❌ Outside Reservation Hours", "Reservations are available from <b>11:30 AM</b> to <b>8:30 PM</b>.")
 
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
+        conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute('''
             SELECT table_number FROM tables
@@ -558,12 +672,6 @@ def edit_booking(
     finally:
         conn.close()
 
-    conn = sqlite3.connect(DB_NAME, timeout=10)
-    try:
-        conn.row_factory = sqlite3.Row
-        updated = conn.execute("SELECT * FROM bookings WHERE id = ?", (booking["id"],)).fetchone()
-    finally:
-        conn.close()
     return manage_booking_page(updated, notice="Reservation updated.")
 
 @app.post("/booking/cancel")
