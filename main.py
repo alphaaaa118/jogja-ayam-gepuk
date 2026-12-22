@@ -19,6 +19,7 @@ HQ_INSTAGRAM_URL = "https://www.instagram.com/ayamgepukjogjahq?dmpr=Z28wbnlmaGtm
 HQ_TIKTOK_URL = "https://www.tiktok.com/@jogjaayamgepukhq?_r=1&_t=ZS-9CR5r5wpPZC"
 
 UNIFIED_HOURS = "11:30 AM – 9:15 PM (Daily)"
+ENABLE_ADMIN_ROUTES = os.getenv("ENABLE_ADMIN_ROUTES", "1").strip().lower() in ("1", "true", "yes")
 
 BRANCHES = [
     {
@@ -387,7 +388,6 @@ def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "
         <div id="nav-drawer" class="menu-drawer">
             <a href="/?new=1">🏠 Home</a>
             <a href="/contact">📞 Contact Us</a>
-            <a href="/admin">🔒 Admin Login</a>
             <div class="theme-row">
                 <label for="theme-select">Appearance</label>
                 <select id="theme-select">
@@ -853,7 +853,7 @@ def contact_page():
         <div class="box">
             <h3 style="margin-top:0;">📞 {RESTAURANT_NAME} HQ</h3>
             <p style="font-size:14px; color:var(--muted); line-height:1.6; margin:0;">
-                Questions, catering, or large group bookings? Reach our HQ directly:
+                Questions, pickup orders, or large group bookings? Reach our HQ directly:
             </p>
             <div class="contact-actions">
                 <a class="c-btn wa" href="{HQ_WHATSAPP_URL}" target="_blank" rel="noopener">WhatsApp HQ</a>
@@ -1191,148 +1191,149 @@ def cancel_booking(request: Request):
     return response
 
 # 4. Private Owner / Staff Page (/admin) — auto-locks on leave/close
-@app.get("/admin", response_class=HTMLResponse)
-def admin_panel(request: Request, branch: str = Query(default="all")):
-    if not is_admin_authenticated(request):
-        return login_page(error=False)
+if ENABLE_ADMIN_ROUTES:
+    @app.get("/admin", response_class=HTMLResponse)
+    def admin_panel(request: Request, branch: str = Query(default="all")):
+        if not is_admin_authenticated(request):
+            return login_page(error=False)
 
-    branch_filter = branch.strip().lower()
-    if branch_filter not in ("all", *BRANCH_LABELS.keys()):
-        branch_filter = "all"
+        branch_filter = branch.strip().lower()
+        if branch_filter not in ("all", *BRANCH_LABELS.keys()):
+            branch_filter = "all"
 
-    conn = sqlite3.connect(DB_NAME, timeout=10)
-    try:
-        conn.row_factory = sqlite3.Row
-        if branch_filter == "all":
-            bookings = conn.execute(
-                "SELECT * FROM bookings ORDER BY booking_date, booking_time, branch"
-            ).fetchall()
-        else:
-            bookings = conn.execute(
-                "SELECT * FROM bookings WHERE branch = ? ORDER BY booking_date, booking_time",
-                (branch_filter,)
-            ).fetchall()
-    finally:
-        conn.close()
+        conn = sqlite3.connect(DB_NAME, timeout=10)
+        try:
+            conn.row_factory = sqlite3.Row
+            if branch_filter == "all":
+                bookings = conn.execute(
+                    "SELECT * FROM bookings ORDER BY booking_date, booking_time, branch"
+                ).fetchall()
+            else:
+                bookings = conn.execute(
+                    "SELECT * FROM bookings WHERE branch = ? ORDER BY booking_date, booking_time",
+                    (branch_filter,)
+                ).fetchall()
+        finally:
+            conn.close()
 
-    total_guests = sum(b["party_size"] for b in bookings)
-    all_active = "active" if branch_filter == "all" else ""
-    filter_links = [
-        f'<a class="chip {all_active}" href="/admin?branch=all">All</a>'
-    ] + [
-        f'<a class="chip {"active" if branch_filter == b["key"] else ""}" href="/admin?branch={b["key"]}">{b["label"]}</a>'
-        for b in BRANCHES
-    ]
+        total_guests = sum(b["party_size"] for b in bookings)
+        all_active = "active" if branch_filter == "all" else ""
+        filter_links = [
+            f'<a class="chip {all_active}" href="/admin?branch=all">All</a>'
+        ] + [
+            f'<a class="chip {"active" if branch_filter == b["key"] else ""}" href="/admin?branch={b["key"]}">{b["label"]}</a>'
+            for b in BRANCHES
+        ]
 
-    cards = "".join([
-        f"""
-        <div class="card">
-            <b>{b['customer_name']}</b> ({b['party_size']} pax)
-            <span class="tag">{BRANCH_LABELS.get(b['branch'], b['branch'].title())} · Table #{b['table_number']}</span><br>
-            📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
-            📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
-            <form method="post" action="/admin/delete" style="margin-top:8px;">
-                <input type="hidden" name="booking_id" value="{b['id']}">
-                <button type="submit" class="del-btn">Cancel / Clear Table</button>
-            </form>
-        </div>
-        """ for b in bookings
-    ]) or "<p>No active bookings right now.</p>"
-
-    return HTMLResponse(f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
-        {THEME_HEAD_JS}
-        <title>Owner Dashboard — {RESTAURANT_NAME}</title>
-        <style>
-            {SHARED_NAV_CSS}
-            body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; }}
-            .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; }}
-            .nav-links {{ display: flex; gap: 12px; font-size: 14px; }}
-            .nav-links a {{ color: var(--soft-text); text-decoration: none; font-weight: 600; }}
-            .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }}
-            .chip {{ padding: 6px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--card-border); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; }}
-            .chip.active {{ background: var(--accent); color: white; border-color: var(--accent); }}
-            .card {{ background: var(--card); border: 1px solid var(--card-border); padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
-            .tag {{ background: var(--soft-bg); color: var(--soft-text); padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
-            .del-btn {{ background: #7f1d1d; color: #fecaca; border: 1px solid #b91c1c; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
-        </style>
-    </head>
-    <body>
-        <div class="top">
-            <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
-            <div class="nav-links">
-                <a href="/?new=1">Home</a>
-                <a href="/admin/logout">Lock</a>
+        cards = "".join([
+            f"""
+            <div class="card">
+                <b>{b['customer_name']}</b> ({b['party_size']} pax)
+                <span class="tag">{BRANCH_LABELS.get(b['branch'], b['branch'].title())} · Table #{b['table_number']}</span><br>
+                📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
+                📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
+                <form method="post" action="/admin/delete" style="margin-top:8px;">
+                    <input type="hidden" name="booking_id" value="{b['id']}">
+                    <button type="submit" class="del-btn">Cancel / Clear Table</button>
+                </form>
             </div>
-        </div>
-        <div class="filters">{"".join(filter_links)}</div>
-        {cards}
-        <script>
-            let submittedDelete = false;
-            document.querySelectorAll('form[action="/admin/delete"]').forEach((form) => {{
-                form.addEventListener('submit', () => {{ submittedDelete = true; }});
-            }});
-            function lockNow() {{
-                if (submittedDelete) return;
-                if (navigator.sendBeacon) {{
-                    navigator.sendBeacon('/admin/logout');
-                }} else {{
-                    fetch('/admin/logout', {{ method: 'POST', keepalive: true }});
+            """ for b in bookings
+        ]) or "<p>No active bookings right now.</p>"
+
+        return HTMLResponse(f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+            {THEME_HEAD_JS}
+            <title>Owner Dashboard — {RESTAURANT_NAME}</title>
+            <style>
+                {SHARED_NAV_CSS}
+                body {{ font-family: -apple-system, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; }}
+                .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; }}
+                .nav-links {{ display: flex; gap: 12px; font-size: 14px; }}
+                .nav-links a {{ color: var(--soft-text); text-decoration: none; font-weight: 600; }}
+                .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }}
+                .chip {{ padding: 6px 12px; border-radius: 999px; background: var(--card); border: 1px solid var(--card-border); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; }}
+                .chip.active {{ background: var(--accent); color: white; border-color: var(--accent); }}
+                .card {{ background: var(--card); border: 1px solid var(--card-border); padding: 14px; border-radius: 10px; margin-bottom: 12px; }}
+                .tag {{ background: var(--soft-bg); color: var(--soft-text); padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 13px; }}
+                .del-btn {{ background: #7f1d1d; color: #fecaca; border: 1px solid #b91c1c; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
+            </style>
+        </head>
+        <body>
+            <div class="top">
+                <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
+                <div class="nav-links">
+                    <a href="/?new=1">Home</a>
+                    <a href="/admin/logout">Lock</a>
+                </div>
+            </div>
+            <div class="filters">{"".join(filter_links)}</div>
+            {cards}
+            <script>
+                let submittedDelete = false;
+                document.querySelectorAll('form[action="/admin/delete"]').forEach((form) => {{
+                    form.addEventListener('submit', () => {{ submittedDelete = true; }});
+                }});
+                function lockNow() {{
+                    if (submittedDelete) return;
+                    if (navigator.sendBeacon) {{
+                        navigator.sendBeacon('/admin/logout');
+                    }} else {{
+                        fetch('/admin/logout', {{ method: 'POST', keepalive: true }});
+                    }}
                 }}
-            }}
-            window.addEventListener('pagehide', lockNow);
-            window.addEventListener('pageshow', (e) => {{
-                if (e.persisted) window.location.reload();
-            }});
-        </script>
-    </body>
-    </html>
-    """)
+                window.addEventListener('pagehide', lockNow);
+                window.addEventListener('pageshow', (e) => {{
+                    if (e.persisted) window.location.reload();
+                }});
+            </script>
+        </body>
+        </html>
+        """)
 
-@app.post("/admin", response_class=HTMLResponse)
-def admin_login(request: Request, pin: str = Form(...)):
-    if not hmac.compare_digest(pin, ADMIN_PIN):
-        return login_page(error=True)
+    @app.post("/admin", response_class=HTMLResponse)
+    def admin_login(request: Request, pin: str = Form(...)):
+        if not hmac.compare_digest(pin, ADMIN_PIN):
+            return login_page(error=True)
 
-    nonce = secrets.token_urlsafe(24)
-    ACTIVE_ADMIN_NONCES.add(nonce)
-    response = RedirectResponse(url="/admin", status_code=303)
-    response.set_cookie(
-        key=ADMIN_COOKIE_NAME,
-        value=nonce,
-        httponly=True,
-        samesite="lax",
-        path="/admin",
-    )
-    return response
+        nonce = secrets.token_urlsafe(24)
+        ACTIVE_ADMIN_NONCES.add(nonce)
+        response = RedirectResponse(url="/admin", status_code=303)
+        response.set_cookie(
+            key=ADMIN_COOKIE_NAME,
+            value=nonce,
+            httponly=True,
+            samesite="lax",
+            path="/admin",
+        )
+        return response
 
-@app.api_route("/admin/logout", methods=["GET", "POST"])
-def admin_logout(request: Request):
-    nonce = request.cookies.get(ADMIN_COOKIE_NAME, "").strip()
-    ACTIVE_ADMIN_NONCES.discard(nonce)
-    response = RedirectResponse(url="/admin", status_code=303)
-    response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/admin")
-    return response
+    @app.api_route("/admin/logout", methods=["GET", "POST"])
+    def admin_logout(request: Request):
+        nonce = request.cookies.get(ADMIN_COOKIE_NAME, "").strip()
+        ACTIVE_ADMIN_NONCES.discard(nonce)
+        response = RedirectResponse(url="/admin", status_code=303)
+        response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/admin")
+        return response
 
-@app.get("/admin/delete")
-def delete_booking_get():
-    return RedirectResponse(url="/admin", status_code=303)
-
-# 5. Cancel / Clear Booking from Admin Panel
-@app.post("/admin/delete")
-def delete_booking(request: Request, booking_id: int = Form(...)):
-    if not is_admin_authenticated(request):
+    @app.get("/admin/delete")
+    def delete_booking_get():
         return RedirectResponse(url="/admin", status_code=303)
 
-    conn = sqlite3.connect(DB_NAME, timeout=10)
-    try:
-        conn.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
-        conn.commit()
-    finally:
-        conn.close()
+    # 5. Cancel / Clear Booking from Admin Panel
+    @app.post("/admin/delete")
+    def delete_booking(request: Request, booking_id: int = Form(...)):
+        if not is_admin_authenticated(request):
+            return RedirectResponse(url="/admin", status_code=303)
 
-    return RedirectResponse(url="/admin", status_code=303)
+        conn = sqlite3.connect(DB_NAME, timeout=10)
+        try:
+            conn.execute("DELETE FROM bookings WHERE id = ?", (booking_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        return RedirectResponse(url="/admin", status_code=303)
