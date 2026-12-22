@@ -112,6 +112,7 @@ BRANCH_LABELS = {b["key"]: b["label"] for b in BRANCHES}
 DEFAULT_BRANCH = BRANCHES[0]["key"]
 
 ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")          # <-- Change in Render env vars
+ADMIN_PATH = "/" + (os.getenv("ADMIN_PATH", "jogja-staff-9x4k2").strip("/") or "jogja-staff-9x4k2")
 ADMIN_COOKIE_NAME = "admin_session"
 CUSTOMER_COOKIE_NAME = "customer_booking"
 OPEN_TIME = time(11, 30)
@@ -678,7 +679,7 @@ def login_page(error: bool = False) -> HTMLResponse:
             <h2>🔒 Owner Dashboard</h2>
             <p style="color:var(--muted);">Enter your staff PIN to view all bookings.</p>
             {error_msg}
-            <form method="post" action="/admin" autocomplete="off">
+            <form method="post" action="{ADMIN_PATH}" autocomplete="off">
                 <input type="password" name="pin" placeholder="PIN" required>
                 <button type="submit">Unlock Bookings</button>
             </form>
@@ -1190,9 +1191,9 @@ def cancel_booking(request: Request):
     response.delete_cookie(key=CUSTOMER_COOKIE_NAME, path="/")
     return response
 
-# 4. Private Owner / Staff Page (/admin) — auto-locks on leave/close
+# 4. Private Owner / Staff Page (secret ADMIN_PATH) — auto-locks on leave/close
 if ENABLE_ADMIN_ROUTES:
-    @app.get("/admin", response_class=HTMLResponse)
+    @app.get(ADMIN_PATH, response_class=HTMLResponse)
     def admin_panel(request: Request, branch: str = Query(default="all")):
         if not is_admin_authenticated(request):
             return login_page(error=False)
@@ -1219,9 +1220,9 @@ if ENABLE_ADMIN_ROUTES:
         total_guests = sum(b["party_size"] for b in bookings)
         all_active = "active" if branch_filter == "all" else ""
         filter_links = [
-            f'<a class="chip {all_active}" href="/admin?branch=all">All</a>'
+            f'<a class="chip {all_active}" href="{ADMIN_PATH}?branch=all">All</a>'
         ] + [
-            f'<a class="chip {"active" if branch_filter == b["key"] else ""}" href="/admin?branch={b["key"]}">{b["label"]}</a>'
+            f'<a class="chip {"active" if branch_filter == b["key"] else ""}" href="{ADMIN_PATH}?branch={b["key"]}">{b["label"]}</a>'
             for b in BRANCHES
         ]
 
@@ -1232,7 +1233,7 @@ if ENABLE_ADMIN_ROUTES:
                 <span class="tag">{BRANCH_LABELS.get(b['branch'], b['branch'].title())} · Table #{b['table_number']}</span><br>
                 📅 {b['booking_date']} at {format_12h(b['booking_time'])}<br>
                 📞 <a href="tel:{normalize_phone(b['phone'])}">{b['phone']}</a>
-                <form method="post" action="/admin/delete" style="margin-top:8px;">
+                <form method="post" action="{ADMIN_PATH}/delete" style="margin-top:8px;">
                     <input type="hidden" name="booking_id" value="{b['id']}">
                     <button type="submit" class="del-btn">Cancel / Clear Table</button>
                 </form>
@@ -1267,22 +1268,22 @@ if ENABLE_ADMIN_ROUTES:
                 <h3>📋 {len(bookings)} Reservations · {total_guests} Guests</h3>
                 <div class="nav-links">
                     <a href="/?new=1">Home</a>
-                    <a href="/admin/logout">Lock</a>
+                    <a href="{ADMIN_PATH}/logout">Lock</a>
                 </div>
             </div>
             <div class="filters">{"".join(filter_links)}</div>
             {cards}
             <script>
                 let submittedDelete = false;
-                document.querySelectorAll('form[action="/admin/delete"]').forEach((form) => {{
+                document.querySelectorAll('form[action="{ADMIN_PATH}/delete"]').forEach((form) => {{
                     form.addEventListener('submit', () => {{ submittedDelete = true; }});
                 }});
                 function lockNow() {{
                     if (submittedDelete) return;
                     if (navigator.sendBeacon) {{
-                        navigator.sendBeacon('/admin/logout');
+                        navigator.sendBeacon('{ADMIN_PATH}/logout');
                     }} else {{
-                        fetch('/admin/logout', {{ method: 'POST', keepalive: true }});
+                        fetch('{ADMIN_PATH}/logout', {{ method: 'POST', keepalive: true }});
                     }}
                 }}
                 window.addEventListener('pagehide', lockNow);
@@ -1294,40 +1295,40 @@ if ENABLE_ADMIN_ROUTES:
         </html>
         """)
 
-    @app.post("/admin", response_class=HTMLResponse)
+    @app.post(ADMIN_PATH, response_class=HTMLResponse)
     def admin_login(request: Request, pin: str = Form(...)):
         if not hmac.compare_digest(pin, ADMIN_PIN):
             return login_page(error=True)
 
         nonce = secrets.token_urlsafe(24)
         ACTIVE_ADMIN_NONCES.add(nonce)
-        response = RedirectResponse(url="/admin", status_code=303)
+        response = RedirectResponse(url=ADMIN_PATH, status_code=303)
         response.set_cookie(
             key=ADMIN_COOKIE_NAME,
             value=nonce,
             httponly=True,
             samesite="lax",
-            path="/admin",
+            path=ADMIN_PATH,
         )
         return response
 
-    @app.api_route("/admin/logout", methods=["GET", "POST"])
+    @app.api_route(f"{ADMIN_PATH}/logout", methods=["GET", "POST"])
     def admin_logout(request: Request):
         nonce = request.cookies.get(ADMIN_COOKIE_NAME, "").strip()
         ACTIVE_ADMIN_NONCES.discard(nonce)
-        response = RedirectResponse(url="/admin", status_code=303)
-        response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/admin")
+        response = RedirectResponse(url=ADMIN_PATH, status_code=303)
+        response.delete_cookie(key=ADMIN_COOKIE_NAME, path=ADMIN_PATH)
         return response
 
-    @app.get("/admin/delete")
+    @app.get(f"{ADMIN_PATH}/delete")
     def delete_booking_get():
-        return RedirectResponse(url="/admin", status_code=303)
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
 
     # 5. Cancel / Clear Booking from Admin Panel
-    @app.post("/admin/delete")
+    @app.post(f"{ADMIN_PATH}/delete")
     def delete_booking(request: Request, booking_id: int = Form(...)):
         if not is_admin_authenticated(request):
-            return RedirectResponse(url="/admin", status_code=303)
+            return RedirectResponse(url=ADMIN_PATH, status_code=303)
 
         conn = sqlite3.connect(DB_NAME, timeout=10)
         try:
@@ -1336,4 +1337,4 @@ if ENABLE_ADMIN_ROUTES:
         finally:
             conn.close()
 
-        return RedirectResponse(url="/admin", status_code=303)
+        return RedirectResponse(url=ADMIN_PATH, status_code=303)
