@@ -747,9 +747,9 @@ def home(request: Request, new: int = 0):
         <style>
             body {{ font-family: -apple-system, sans-serif; }}
             {SHARED_NAV_CSS}
-            .sort-bar {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }}
+            .sort-bar {{ display: flex; justify-content: flex-start; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }}
             .sort-bar label {{ font-size: 13px; font-weight: 600; color: var(--muted); }}
-            .sort-bar select {{ padding: 8px 10px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); font-size: 14px; color: var(--text); }}
+            .sort-bar select {{ padding: 8px 12px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); font-size: 14px; color: var(--text); width: auto; min-width: 190px; }}
             #sort-status {{ font-size: 12px; color: var(--subtle); margin: -4px 0 10px; min-height: 16px; }}
             #branch-list {{ display: grid; grid-template-columns: 1fr; gap: 12px; }}
             @media (min-width: 640px) {{
@@ -774,7 +774,7 @@ def home(request: Request, new: int = 0):
             <div class="sort-bar">
                 <label for="sort-select">Sort branches by:</label>
                 <select id="sort-select">
-                    <option value="closest" selected>Closest to Me</option>
+                    <option value="closest" selected>Closest to You</option>
                     <option value="alpha">Alphabetical (A–Z)</option>
                     <option value="state">By State</option>
                 </select>
