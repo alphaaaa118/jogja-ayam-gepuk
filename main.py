@@ -300,6 +300,32 @@ SHARED_NAV_CSS = """
         --topbar-border: #3a3a3c;
     }
 }
+@media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --card-border: #334155;
+        --text: #f8fafc;
+        --muted: #cbd5e1;
+        --subtle: #94a3b8;
+        --input-bg: #0f172a;
+        --input-border: #475569;
+        --accent: #e11d2a;
+        --accent-hover: #c81421;
+        --accent-orange: #ff6b1a;
+        --soft-bg: #172554;
+        --soft-text: #93c5fd;
+        --soft-border: #1d4ed8;
+        --phone-color: #60a5fa;
+        --divider: #334155;
+        --details-bg: #162032;
+        --success-bg: #143528;
+        --success-text: #8ce9b5;
+        --topbar-bg: #020617;
+        --topbar-btn: #1e293b;
+        --topbar-border: #334155;
+    }
+}
 body { background: var(--bg); color: var(--text); box-sizing: border-box; }
 .page-shell { width: 100%; max-width: 520px; margin: 20px auto; padding: 0 15px; box-sizing: border-box; }
 @media (min-width: 640px) {
@@ -312,14 +338,19 @@ body { background: var(--bg); color: var(--text); box-sizing: border-box; }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .back-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--topbar-btn); color: #ff9452; text-decoration: none; font-size: 13px; font-weight: 700; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--topbar-border); white-space: nowrap; }
 .topbar-title { min-width: 0; }
-.topbar-title h1 { margin: 0; font-size: 19px; color: white; }
-.topbar-title p { margin: 2px 0 0; font-size: 12px; color: #ffb38a; }
+.topbar-title h1 { margin: 0; font-size: 19px; line-height: 1.2; color: white; }
+.topbar-title p { margin: 3px 0 0; font-size: 12px; color: #ffb38a; }
 @media (min-width: 640px) {
-    .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; }
+    .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: 18px 20px; }
     .topbar-left { display: contents; }
     .back-chip { grid-column: 1; justify-self: start; }
     .topbar-title { grid-column: 1 / -1; text-align: center; pointer-events: none; }
+    .topbar-title h1 { font-size: 24px; }
+    .topbar-title p { font-size: 13px; }
     .menu-btn { grid-column: 3; justify-self: end; z-index: 2; }
+}
+@media (min-width: 1024px) {
+    .topbar-title h1 { font-size: 26px; }
 }
 .menu-btn { background: var(--topbar-btn); border: 1px solid var(--topbar-border); color: #ff9452; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
 .menu-drawer { display: none; position: absolute; right: 12px; top: 58px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); min-width: 195px; z-index: 50; overflow: hidden; }
@@ -889,7 +920,7 @@ def contact_page():
             .code-pill {{ font-size: 11px; font-weight: 700; color: var(--soft-text); background: var(--soft-bg); border: 1px solid var(--soft-border); padding: 2px 7px; border-radius: 999px; }}
             .addr {{ margin: 0; font-size: 13px; color: var(--muted); }}
             .hours {{ margin: 4px 0 0; font-size: 12px; color: var(--subtle); }}
-            .phone-line {{ margin: 6px 0 10px; font-size: 13px; font-weight: 600; color: var(--phone-color); }}
+            .phone-line, .phone-line a {{ margin: 6px 0 10px; font-size: 13px; font-weight: 600; color: var(--phone-color) !important; -webkit-text-fill-color: var(--phone-color); }}
             .contact-actions, .branch-contact-actions {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }}
             .contact-actions {{ margin-top: 12px; margin-bottom: 0; }}
             @media (min-width: 1024px) {{
@@ -1360,7 +1391,7 @@ if ENABLE_ADMIN_ROUTES:
                 .pax {{ color: var(--muted); font-size: 14px; }}
                 .tag {{ align-self: flex-start; background: var(--soft-bg); color: var(--soft-text); padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 12px; }}
                 .card-info {{ font-size: 14px; line-height: 1.7; color: var(--text); }}
-                .card-info a {{ color: var(--phone-color); text-decoration: none; font-weight: 600; }}
+                .card-info a, .card-info a[href^="tel:"] {{ color: var(--phone-color) !important; -webkit-text-fill-color: var(--phone-color); text-decoration: none; font-weight: 600; }}
                 .card-form {{ margin-top: auto; padding-top: 6px; }}
                 .del-btn {{ background: #7f1d1d; color: #fecaca; border: 1px solid #b91c1c; padding: 9px 12px; border-radius: 8px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
                 .empty {{ color: var(--muted); }}
