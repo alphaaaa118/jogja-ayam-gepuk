@@ -217,6 +217,7 @@ SHARED_NAV_CSS = """
     --soft-bg: #2b1714;
     --soft-text: #ff9452;
     --soft-border: #5c2b22;
+    --phone-color: #60a5fa;
     --divider: #2c1b19;
     --details-bg: #201615;
     --success-bg: #2c1812;
@@ -240,6 +241,7 @@ SHARED_NAV_CSS = """
     --soft-bg: #1f2937;
     --soft-text: #93c5fd;
     --soft-border: #374151;
+    --phone-color: #60a5fa;
     --divider: #2b2b30;
     --details-bg: #242429;
     --success-bg: #143528;
@@ -263,6 +265,7 @@ SHARED_NAV_CSS = """
     --soft-bg: #fff3eb;
     --soft-text: #c2410c;
     --soft-border: #fed7aa;
+    --phone-color: #2563eb;
     --divider: #f2f2f7;
     --details-bg: #f8f9fa;
     --success-bg: #dcfce7;
@@ -287,6 +290,7 @@ SHARED_NAV_CSS = """
         --soft-bg: #fff3eb;
         --soft-text: #c2410c;
         --soft-border: #fed7aa;
+        --phone-color: #2563eb;
         --divider: #f2f2f7;
         --details-bg: #f8f9fa;
         --success-bg: #dcfce7;
@@ -747,10 +751,10 @@ def home(request: Request, new: int = 0):
         <style>
             body {{ font-family: -apple-system, sans-serif; }}
             {SHARED_NAV_CSS}
-            .sort-bar {{ display: flex; justify-content: flex-start; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }}
+            .sort-bar {{ display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }}
             .sort-bar label {{ font-size: 13px; font-weight: 600; color: var(--muted); }}
             .sort-bar select {{ padding: 8px 12px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); font-size: 14px; color: var(--text); width: auto; min-width: 190px; }}
-            #sort-status {{ font-size: 12px; color: var(--subtle); margin: -4px 0 10px; min-height: 16px; }}
+            #sort-status {{ font-size: 12px; color: var(--subtle); margin: -4px 0 10px; min-height: 16px; text-align: right; }}
             #branch-list {{ display: grid; grid-template-columns: 1fr; gap: 12px; }}
             @media (min-width: 640px) {{
                 #branch-list {{ grid-template-columns: repeat(2, 1fr); }}
@@ -846,7 +850,7 @@ def contact_page():
             <p class="hours">🕒 {b['hours']}</p>
             <p class="phone-line">📱 {b['phone_display']}</p>
             <div class="branch-contact-actions">
-                <a class="c-btn wa" href="{b['whatsapp_url']}" target="_blank" rel="noopener">WhatsApp</a>
+                <a class="c-btn" href="{b['whatsapp_url']}" target="_blank" rel="noopener">WhatsApp</a>
                 <a class="c-btn" href="tel:{b['phone_tel']}">Call</a>
             </div>
             {directions_dropdown_html(b['key'])}
@@ -877,14 +881,13 @@ def contact_page():
             .code-pill {{ font-size: 11px; font-weight: 700; color: var(--soft-text); background: var(--soft-bg); border: 1px solid var(--soft-border); padding: 2px 7px; border-radius: 999px; }}
             .addr {{ margin: 0; font-size: 13px; color: var(--muted); }}
             .hours {{ margin: 4px 0 0; font-size: 12px; color: var(--subtle); }}
-            .phone-line {{ margin: 6px 0 10px; font-size: 13px; font-weight: 600; color: var(--text); }}
+            .phone-line {{ margin: 6px 0 10px; font-size: 13px; font-weight: 600; color: var(--phone-color); }}
             .contact-actions, .branch-contact-actions {{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }}
             .contact-actions {{ margin-top: 12px; margin-bottom: 0; }}
             @media (min-width: 1024px) {{
                 .contact-actions {{ grid-template-columns: repeat(4, 1fr); }}
             }}
             .c-btn {{ display: block; text-align: center; padding: 10px 8px; border-radius: 8px; text-decoration: none; font-size: 13px; font-weight: 700; background: var(--soft-bg); color: var(--soft-text); border: 1px solid var(--soft-border); }}
-            .c-btn.wa {{ background: var(--accent); color: #ffffff; border: none; }}
         </style>
     </head>
     <body>
@@ -896,7 +899,7 @@ def contact_page():
                     Questions, pickup orders, or large group bookings? Reach our HQ directly:
                 </p>
                 <div class="contact-actions">
-                    <a class="c-btn wa" href="{HQ_WHATSAPP_URL}" target="_blank" rel="noopener">WhatsApp HQ</a>
+                    <a class="c-btn" href="{HQ_WHATSAPP_URL}" target="_blank" rel="noopener">WhatsApp HQ</a>
                     <a class="c-btn" href="tel:{HQ_PHONE_TEL}">Call {HQ_PHONE_DISPLAY}</a>
                     <a class="c-btn" href="{HQ_INSTAGRAM_URL}" target="_blank" rel="noopener">Instagram</a>
                     <a class="c-btn" href="{HQ_TIKTOK_URL}" target="_blank" rel="noopener">TikTok</a>
@@ -1349,7 +1352,7 @@ if ENABLE_ADMIN_ROUTES:
                 .pax {{ color: var(--muted); font-size: 14px; }}
                 .tag {{ align-self: flex-start; background: var(--soft-bg); color: var(--soft-text); padding: 4px 10px; border-radius: 12px; font-weight: bold; font-size: 12px; }}
                 .card-info {{ font-size: 14px; line-height: 1.7; color: var(--text); }}
-                .card-info a {{ color: var(--soft-text); text-decoration: none; font-weight: 600; }}
+                .card-info a {{ color: var(--phone-color); text-decoration: none; font-weight: 600; }}
                 .card-form {{ margin-top: auto; padding-top: 6px; }}
                 .del-btn {{ background: #7f1d1d; color: #fecaca; border: 1px solid #b91c1c; padding: 9px 12px; border-radius: 8px; font-size: 14px; font-weight: bold; width: 100%; cursor: pointer; }}
                 .empty {{ color: var(--muted); }}
