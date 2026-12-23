@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Form, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from datetime import datetime, time, timedelta
+from pathlib import Path
 from urllib.parse import quote_plus
 import hmac
 import os
@@ -11,6 +12,7 @@ import sqlite3
 app = FastAPI(title="Restaurant Booking System")
 DB_NAME = os.getenv("DB_PATH", "restaurant.db")
 RESTAURANT_NAME = "Jogja Ayam Gepuk"
+LOGO_PATH = Path(os.getenv("LOGO_PATH", "static/logo.jpg"))
 
 HQ_PHONE_DISPLAY = "014-3112942"
 HQ_PHONE_TEL = "0143112942"
@@ -174,6 +176,22 @@ def init_db():
     conn.close()
 
 init_db()
+
+@app.get("/logo")
+def serve_logo():
+    candidates = [
+        LOGO_PATH,
+        Path("static/logo.png"),
+        Path("static/logo.webp"),
+        Path("logo.jpg"),
+        Path("logo.png"),
+    ]
+    for path in candidates:
+        if path.is_file():
+            ext = path.suffix.lower()
+            media_type = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+            return FileResponse(path, media_type=media_type)
+    return Response(status_code=404)
 
 def normalize_branch(branch: str) -> str:
     cleaned = (branch or "").strip().lower()
@@ -373,19 +391,23 @@ body { background: var(--bg); color: var(--text); box-sizing: border-box; }
 .topbar { display: flex; justify-content: space-between; align-items: center; background: linear-gradient(135deg, var(--topbar-bg) 0%, var(--topbar-grad-end) 100%); color: white; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--topbar-border); margin-bottom: 16px; position: relative; gap: 10px; }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .back-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--topbar-btn); color: #ff9452; text-decoration: none; font-size: 13px; font-weight: 700; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--topbar-border); white-space: nowrap; }
-.topbar-title { min-width: 0; }
+.topbar-title { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.topbar-logo { width: 42px; height: 42px; object-fit: cover; border-radius: 10px; background: #ffffff; padding: 2px; border: 1px solid rgba(255,255,255,0.28); flex-shrink: 0; }
+.topbar-title-text { min-width: 0; }
 .topbar-title h1 { margin: 0; font-size: 19px; line-height: 1.2; color: white; }
 .topbar-title p { margin: 3px 0 0; font-size: 12px; color: var(--topbar-sub); }
 @media (min-width: 640px) {
     .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: 18px 20px; }
     .topbar-left { display: contents; }
     .back-chip { grid-column: 1; justify-self: start; }
-    .topbar-title { grid-column: 1 / -1; text-align: center; pointer-events: none; }
+    .topbar-title { grid-column: 1 / -1; justify-self: center; text-align: center; pointer-events: none; gap: 12px; }
+    .topbar-logo { width: 52px; height: 52px; }
     .topbar-title h1 { font-size: 24px; }
     .topbar-title p { font-size: 13px; }
     .menu-btn { grid-column: 3; justify-self: end; z-index: 2; }
 }
 @media (min-width: 1024px) {
+    .topbar-logo { width: 58px; height: 58px; }
     .topbar-title h1 { font-size: 26px; }
 }
 .menu-btn { background: var(--topbar-btn); border: 1px solid var(--topbar-border); color: #ff9452; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
@@ -404,6 +426,7 @@ body { background: var(--bg); color: var(--text); box-sizing: border-box; }
 """
 
 THEME_HEAD_JS = """
+<link rel="icon" href="/logo">
 <script>
 (function() {
     try {
@@ -494,8 +517,11 @@ def topbar_html(
         <div class="topbar-left">
             {back_html}
             <div class="topbar-title">
-                <h1>{RESTAURANT_NAME}</h1>
-                <p>{subtitle}</p>
+                <img class="topbar-logo" src="/logo" alt="{RESTAURANT_NAME} logo" onerror="this.style.display='none'">
+                <div class="topbar-title-text">
+                    <h1>{RESTAURANT_NAME}</h1>
+                    <p>{subtitle}</p>
+                </div>
             </div>
         </div>
         {menu_html}
