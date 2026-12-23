@@ -311,8 +311,16 @@ body { background: var(--bg); color: var(--text); box-sizing: border-box; }
 .topbar { display: flex; justify-content: space-between; align-items: center; background: linear-gradient(135deg, var(--topbar-bg) 0%, #2a0d0b 100%); color: white; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--topbar-border); margin-bottom: 16px; position: relative; gap: 10px; }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .back-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--topbar-btn); color: #ff9452; text-decoration: none; font-size: 13px; font-weight: 700; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--topbar-border); white-space: nowrap; }
+.topbar-title { min-width: 0; }
 .topbar-title h1 { margin: 0; font-size: 19px; color: white; }
 .topbar-title p { margin: 2px 0 0; font-size: 12px; color: #ffb38a; }
+@media (min-width: 640px) {
+    .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; }
+    .topbar-left { display: contents; }
+    .back-chip { grid-column: 1; justify-self: start; }
+    .topbar-title { grid-column: 1 / -1; text-align: center; pointer-events: none; }
+    .menu-btn { grid-column: 3; justify-self: end; z-index: 2; }
+}
 .menu-btn { background: var(--topbar-btn); border: 1px solid var(--topbar-border); color: #ff9452; font-size: 20px; line-height: 1; padding: 6px 10px; border-radius: 8px; cursor: pointer; width: auto; margin: 0; }
 .menu-drawer { display: none; position: absolute; right: 12px; top: 58px; background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); min-width: 195px; z-index: 50; overflow: hidden; }
 .menu-drawer.open { display: block; }
@@ -754,7 +762,7 @@ def home(request: Request, new: int = 0):
             .sort-bar {{ display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }}
             .sort-bar label {{ font-size: 13px; font-weight: 600; color: var(--muted); }}
             .sort-bar select {{ padding: 8px 12px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); font-size: 14px; color: var(--text); width: auto; min-width: 190px; }}
-            #sort-status {{ font-size: 12px; color: var(--subtle); margin: -4px 0 10px; min-height: 16px; text-align: right; }}
+            #sort-status {{ font-size: 12px; color: var(--subtle); margin: -4px 0 10px; min-height: 16px; text-align: left; }}
             #branch-list {{ display: grid; grid-template-columns: 1fr; gap: 12px; }}
             @media (min-width: 640px) {{
                 #branch-list {{ grid-template-columns: repeat(2, 1fr); }}
