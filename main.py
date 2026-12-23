@@ -223,8 +223,36 @@ SHARED_NAV_CSS = """
     --success-bg: #2c1812;
     --success-text: #ffa666;
     --topbar-bg: #070505;
+    --topbar-grad-end: #2a0d0b;
+    --topbar-sub: #ffb38a;
     --topbar-btn: #1d1312;
     --topbar-border: #4b2420;
+}
+:root[data-theme="shoplot"] {
+    --bg: #f4ebe1;
+    --card: #fffaf4;
+    --card-border: #dec6b0;
+    --text: #2a1c17;
+    --muted: #5c4338;
+    --subtle: #826557;
+    --input-bg: #fdf6ee;
+    --input-border: #cfa98a;
+    --accent: #b84a27;
+    --accent-hover: #9c3b1d;
+    --accent-orange: #d97736;
+    --soft-bg: #f8e4d4;
+    --soft-text: #9a391b;
+    --soft-border: #e5b797;
+    --phone-color: #1d4ed8;
+    --divider: #ead8c7;
+    --details-bg: #f6ece1;
+    --success-bg: #e3f1e6;
+    --success-text: #1f5c34;
+    --topbar-bg: #3b2319;
+    --topbar-grad-end: #7c3821;
+    --topbar-sub: #f6d5bc;
+    --topbar-btn: #2a1811;
+    --topbar-border: #9e5a3b;
 }
 :root[data-theme="dark"] {
     --bg: #111113;
@@ -247,6 +275,8 @@ SHARED_NAV_CSS = """
     --success-bg: #143528;
     --success-text: #8ce9b5;
     --topbar-bg: #09090b;
+    --topbar-grad-end: #27272a;
+    --topbar-sub: #d4d4d8;
     --topbar-btn: #1f1f23;
     --topbar-border: #323238;
 }
@@ -271,6 +301,8 @@ SHARED_NAV_CSS = """
     --success-bg: #dcfce7;
     --success-text: #166534;
     --topbar-bg: #1c1c1e;
+    --topbar-grad-end: #3f3f46;
+    --topbar-sub: #e4e4e7;
     --topbar-btn: #2c2c2e;
     --topbar-border: #3a3a3c;
 }
@@ -296,6 +328,8 @@ SHARED_NAV_CSS = """
         --success-bg: #dcfce7;
         --success-text: #166534;
         --topbar-bg: #1c1c1e;
+        --topbar-grad-end: #3f3f46;
+        --topbar-sub: #e4e4e7;
         --topbar-btn: #2c2c2e;
         --topbar-border: #3a3a3c;
     }
@@ -322,6 +356,8 @@ SHARED_NAV_CSS = """
         --success-bg: #143528;
         --success-text: #8ce9b5;
         --topbar-bg: #020617;
+        --topbar-grad-end: #1e3a8a;
+        --topbar-sub: #bfdbfe;
         --topbar-btn: #1e293b;
         --topbar-border: #334155;
     }
@@ -334,12 +370,12 @@ body { background: var(--bg); color: var(--text); box-sizing: border-box; }
 @media (min-width: 1024px) {
     .page-shell.wide-desktop { max-width: 1120px; }
 }
-.topbar { display: flex; justify-content: space-between; align-items: center; background: linear-gradient(135deg, var(--topbar-bg) 0%, #2a0d0b 100%); color: white; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--topbar-border); margin-bottom: 16px; position: relative; gap: 10px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; background: linear-gradient(135deg, var(--topbar-bg) 0%, var(--topbar-grad-end) 100%); color: white; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--topbar-border); margin-bottom: 16px; position: relative; gap: 10px; }
 .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .back-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--topbar-btn); color: #ff9452; text-decoration: none; font-size: 13px; font-weight: 700; padding: 7px 11px; border-radius: 8px; border: 1px solid var(--topbar-border); white-space: nowrap; }
 .topbar-title { min-width: 0; }
 .topbar-title h1 { margin: 0; font-size: 19px; line-height: 1.2; color: white; }
-.topbar-title p { margin: 3px 0 0; font-size: 12px; color: #ffb38a; }
+.topbar-title p { margin: 3px 0 0; font-size: 12px; color: var(--topbar-sub); }
 @media (min-width: 640px) {
     .topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: 18px 20px; }
     .topbar-left { display: contents; }
@@ -372,7 +408,7 @@ THEME_HEAD_JS = """
 (function() {
     try {
         const saved = localStorage.getItem('theme_pref');
-        if (saved === 'light' || saved === 'dark' || saved === 'system') {
+        if (saved === 'shoplot' || saved === 'light' || saved === 'dark' || saved === 'system') {
             document.documentElement.setAttribute('data-theme', saved);
         } else {
             document.documentElement.removeAttribute('data-theme');
@@ -389,7 +425,7 @@ function setTheme(pref) {
         if (pref === 'brand') localStorage.removeItem('theme_pref');
         else localStorage.setItem('theme_pref', pref);
     } catch (e) {}
-    if (pref === 'light' || pref === 'dark' || pref === 'system') {
+    if (pref === 'shoplot' || pref === 'light' || pref === 'dark' || pref === 'system') {
         document.documentElement.setAttribute('data-theme', pref);
     } else {
         document.documentElement.removeAttribute('data-theme');
@@ -444,6 +480,7 @@ def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "
                 <label for="theme-select">Appearance</label>
                 <select id="theme-select">
                     <option value="brand">Default</option>
+                    <option value="shoplot">Javanese Shoplot</option>
                     <option value="system">Follow Device</option>
                     <option value="light">Light Mode</option>
                     <option value="dark">Dark Mode</option>
