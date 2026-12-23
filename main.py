@@ -461,20 +461,21 @@ document.addEventListener('click', (e) => {
 </script>
 """
 
-def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "← Back") -> str:
+def topbar_html(
+    subtitle: str,
+    back_href: str | None = None,
+    back_label: str = "← Back",
+    show_menu: bool = True,
+    show_home_link: bool = True,
+) -> str:
     back_html = f'<a class="back-chip" href="{back_href}">{back_label}</a>' if back_href else ""
-    return f"""
-    <div class="topbar">
-        <div class="topbar-left">
-            {back_html}
-            <div class="topbar-title">
-                <h1>{RESTAURANT_NAME}</h1>
-                <p>{subtitle}</p>
-            </div>
-        </div>
+    menu_html = ""
+    if show_menu:
+        home_link = '<a href="/?new=1">🏠 Home</a>' if show_home_link else ""
+        menu_html = f"""
         <button type="button" class="menu-btn" aria-label="Open menu" onclick="toggleMenu()">☰</button>
         <div id="nav-drawer" class="menu-drawer">
-            <a href="/?new=1">🏠 Home</a>
+            {home_link}
             <a href="/contact">📞 Contact Us</a>
             <div class="theme-row">
                 <label for="theme-select">Appearance</label>
@@ -487,6 +488,17 @@ def topbar_html(subtitle: str, back_href: str | None = None, back_label: str = "
                 </select>
             </div>
         </div>
+        """
+    return f"""
+    <div class="topbar">
+        <div class="topbar-left">
+            {back_html}
+            <div class="topbar-title">
+                <h1>{RESTAURANT_NAME}</h1>
+                <p>{subtitle}</p>
+            </div>
+        </div>
+        {menu_html}
     </div>
     """
 
@@ -850,7 +862,7 @@ def home(request: Request, new: int = 0):
     </head>
     <body>
         <div class="page-shell wide-tablet wide-desktop">
-            {topbar_html("Select a branch to reserve a table")}
+            {topbar_html("Select a branch to reserve a table", show_home_link=False)}
             <div class="sort-bar">
                 <label for="sort-select">Sort branches by:</label>
                 <select id="sort-select">
@@ -968,7 +980,7 @@ def contact_page():
     </head>
     <body>
         <div class="page-shell wide-tablet wide-desktop">
-            {topbar_html("Contact Us", back_href="/?new=1", back_label="← Home")}
+            {topbar_html("Contact Us", back_href="/?new=1", back_label="← Home", show_menu=False)}
             <div class="box">
                 <h3 style="margin-top:0;">📞 {RESTAURANT_NAME} HQ</h3>
                 <p style="font-size:14px; color:var(--muted); line-height:1.6; margin:0;">
